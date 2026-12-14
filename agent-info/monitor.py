@@ -362,9 +362,6 @@ def tabbar_line(agents, accounts, now=None):
         or cached_quotas(account, now)
         or quota_parts(tokens)
     )
-    # Claude Code omits the 5h window while it is unused: show it at 0 % next to the week.
-    if quotas and not any(q.startswith("5h ") for q in quotas):
-        quotas = ["5h 0%", *quotas]
     meter = tokens.get("context_meter") if quotas else tokens.get("context")
     context = snapshot_context(snapshot) or meter
     parts = [account, model, " · ".join(quotas), context]
