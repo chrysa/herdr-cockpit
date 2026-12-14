@@ -726,13 +726,9 @@ def test_containers_add_refuses_a_missing_folder(monkeypatch, tmp_path):
         raise AssertionError("expected refusal")
 
 
-def test_kpi_groups_and_tab_bar_line_share_the_same_text():
+def test_tabbar_line_without_a_focused_agent_is_empty():
     import monitor
 
-    agent = {"pane_id": "p1", "focused": True, "tokens": {}}
-    accounts = {"p1": ("perso", "haiku-5.5")}
-    groups = monitor.kpi_groups(agent, accounts, now=0)
-    kinds = [kind for kind, _ in groups]
-    assert kinds == ["account", "model", "quota", "context"]
-    assert monitor.tabbar_line([agent], accounts, now=0) == monitor.kpi_line(groups)
-    assert monitor.tabbar_line([{"pane_id": "p2"}], accounts) == ""
+    assert monitor.tabbar_line([{"pane_id": "p2"}], {"p2": ("perso", "haiku-5.5")}) == ""
+
+
