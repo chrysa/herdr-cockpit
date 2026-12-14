@@ -346,11 +346,13 @@ def cached_quotas(account, now, home=HOME):
     return parts
 
 
-def kpi_groups(agent, accounts, now=None):
-    """[(kind, [texts])] for the focused agent: account, model, quota, context. Kinds
-    let the panel colour them (header.py); the tab bar prints them plain. From the
-    pane's status line input (fresh on every message), else usagebar's cache, else
-    its tokens."""
+def tabbar_line(agents, accounts, now=None):
+    """account  model  plan windows (% used, time to reset)  context, for the focused
+    agent; "" when none is focused. From the pane's status line input (fresh on every
+    message), else usagebar's cache, else its tokens."""
+    agent = next((a for a in agents if a.get("focused")), None)
+    if not agent:
+        return ""
     now = time.time() if now is None else now
     account, model = accounts.get(agent["pane_id"], (None, None))
     tokens = agent.get("tokens") or {}
@@ -365,27 +367,8 @@ def kpi_groups(agent, accounts, now=None):
         quotas = ["5h 0%", *quotas]
     meter = tokens.get("context_meter") if quotas else tokens.get("context")
     context = snapshot_context(snapshot) or meter
-    return [
-        ("account", [account]),
-        ("model", [model]),
-        ("quota", quotas),
-        ("context", [context]),
-    ]
-
-
-def kpi_line(groups):
-    """The tab bar text: groups separated by two spaces, quota parts by " · "."""
-    texts = [" · ".join(str(t) for t in texts if t) for _, texts in groups]
-    return "  ".join(CONTROL.sub("", t) for t in texts if t)
-
-
-def tabbar_line(agents, accounts, now=None):
-    """account  model  plan windows (% used, time to reset)  context, for the focused
-    agent; "" when none is focused."""
-    agent = next((a for a in agents if a.get("focused")), None)
-    if not agent:
-        return ""
-    return kpi_line(kpi_groups(agent, accounts, now))
+    parts = [account, model, " · ".join(quotas), context]
+    return "  ".join(CONTROL.sub("", str(p)) for p in parts if p)
 
 
 def refresh_tabbar(state):
