@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import traceback
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +45,7 @@ import worktrees
 PLUGIN_ID = "chrysa.agent-info"
 SOURCE = f"plugin:{PLUGIN_ID}"
 POLL_S = 8
+TABBAR_S = 1  # tab bar KPIs (plan windows, context): refreshed this often between ticks
 TTL_MS = POLL_S * 20 * 1000
 REFRESH_S = TTL_MS / 1000 / 3  # republish unchanged tokens before herdr expires them
 TAIL_BYTES = 256 * 1024
@@ -344,21 +346,53 @@ def cached_quotas(account, now, home=HOME):
     return parts
 
 
-def tabbar_line(agents, accounts, now=None):
-    """account  model  plan windows (% used, time to reset)  context, for the focused
-    agent; "" when none is focused. From the pane's status line input (fresh on every
-    message), else usagebar's cache, else its tokens."""
-    agent = next((a for a in agents if a.get("focused")), None)
-    if not agent:
-        return ""
+def kpi_groups(agent, accounts, now=None):
+    """[(kind, [texts])] for the focused agent: account, model, quota, context. Kinds
+    let the panel colour them (header.py); the tab bar prints them plain. From the
+    pane's status line input (fresh on every message), else usagebar's cache, else
+    its tokens."""
     now = time.time() if now is None else now
     account, model = accounts.get(agent["pane_id"], (None, None))
     tokens = agent.get("tokens") or {}
     snapshot = statusline_snapshot(agent["pane_id"], now) or {}
-    quotas = snapshot_quotas(snapshot, now) or cached_quotas(account, now) or quota_parts(tokens)
-    context = snapshot_context(snapshot)
-    tail = [" · ".join(quotas), context or tokens.get("context_meter")] if quotas else [context or tokens.get("context")]
-    return "  ".join(CONTROL.sub("", str(p)) for p in (account, model, *tail) if p)
+    quotas = (
+        snapshot_quotas(snapshot, now)
+        or cached_quotas(account, now)
+        or quota_parts(tokens)
+    )
+    meter = tokens.get("context_meter") if quotas else tokens.get("context")
+    context = snapshot_context(snapshot) or meter
+    return [
+        ("account", [account]),
+        ("model", [model]),
+        ("quota", quotas),
+        ("context", [context]),
+    ]
+
+
+def kpi_line(groups):
+    """The tab bar text: groups separated by two spaces, quota parts by " · "."""
+    texts = [" · ".join(str(t) for t in texts if t) for _, texts in groups]
+    return "  ".join(CONTROL.sub("", t) for t in texts if t)
+
+
+def tabbar_line(agents, accounts, now=None):
+    """account  model  plan windows (% used, time to reset)  context, for the focused
+    agent; "" when none is focused."""
+    agent = next((a for a in agents if a.get("focused")), None)
+    if not agent:
+        return ""
+    return kpi_line(kpi_groups(agent, accounts, now))
+
+
+def refresh_tabbar(state):
+    """Tab bar KPIs from the last tick's agents: file reads only, no herdr calls."""
+    line = tabbar_line(state.get("agents", []), state["accounts"])
+    if line != state.get("tabbar"):
+        write_tabbar(line)
+        state["tabbar"] = line
+
+
 
 
 def write_tabbar(line, path=None):
@@ -1111,10 +1145,8 @@ def tick(shown, state=None, now=None):
     state["watch"] += [snapshot_path(a["pane_id"]) for a in agents if a.get("focused")]
     prune_snapshots(a["pane_id"] for a in agents)
     state["panes"] = [a["pane_id"] for a in agents]
-    line = tabbar_line(agents, state["accounts"])
-    if line != state.get("tabbar"):
-        write_tabbar(line)
-        state["tabbar"] = line
+    state["agents"] = agents
+    refresh_tabbar(state)
     subjects = space_tokens(agents, details)
     # Bold space name: an agent there works, waits on you or has finished. A space
     # whose agents all sit idle (herdr relaunches one in each space on restore) dims.
@@ -1175,9 +1207,13 @@ def daemon():
     state = {**new_state(), "since": load_since(), "marked": load_marked()}
     saved = json.dumps(state["since"])
     stream, snapshots_at = events.EventStream(), 0.0
-    while failures < 10:
+    # Never give up: a vanished pane or a herdr restart must not kill the monitor.
+    # Errors go to daemon.log; repeated failures back off instead of exiting.
+    while True:
         try:
-            if time.monotonic() - snapshots_at >= POLL_S:  # docker ps / ss: slow, not urgent
+            if (
+                time.monotonic() - snapshots_at >= POLL_S
+            ):  # docker ps / ss: slow, not urgent
                 services.save_snapshots()
                 snapshots_at = time.monotonic()
             tick(shown, state)
@@ -1188,18 +1224,27 @@ def daemon():
             failures = 0
         except Exception:
             failures += 1
-        wait_for_change(stream, state["watch"], POLL_S)
+            traceback.print_exc()
+            sys.stderr.flush()
+            time.sleep(min(60.0, 2.0 ** min(failures, 6)))
+            continue
+        wait_for_change(stream, state["watch"], POLL_S, on_step=lambda: refresh_tabbar(state))
 
 
-def wait_for_change(stream, watch, longest):
-    """Until a herdr event, a watched file changes, or longest seconds (ages, stalls)."""
+def wait_for_change(stream, watch, longest, on_step=None):
+    """Until a herdr event, a watched file changes, or longest seconds (ages, stalls).
+    on_step runs every TABBAR_S while waiting, so the tab bar KPIs stay fresh."""
     deadline = time.monotonic() + longest
     before = events.file_signature(watch)
+    next_step = time.monotonic() + TABBAR_S
     while time.monotonic() < deadline:
         if stream.wait(min(events.FILE_CHECK_S, max(0.0, deadline - time.monotonic()))):
             return
         if events.file_signature(watch) != before:
             return
+        if on_step and time.monotonic() >= next_step:
+            on_step()
+            next_step = time.monotonic() + TABBAR_S
 
 
 def mark_tabs_once():
@@ -1222,13 +1267,14 @@ def ensure():
     if running_pid():
         return
     os.makedirs(STATE_DIR, exist_ok=True)
-    subprocess.Popen(
-        [sys.executable, os.path.abspath(__file__), "daemon"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    with open(os.path.join(STATE_DIR, "daemon.log"), "ab") as log:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
 
 
 def stop():
