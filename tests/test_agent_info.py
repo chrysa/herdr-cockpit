@@ -650,11 +650,11 @@ def test_tab_bar_reads_the_panes_status_line_input_first(monkeypatch, tmp_path):
     monkeypatch.setattr(monitor, "STATUSLINE_DIR", str(folder))
     agents = [{"pane_id": "w31:p1XH", "focused": True, "tokens": {"context_meter": "⛁ old", "limit_7d_mid": "1% 9d"}}]
     assert monitor.tabbar_line(agents, {"w31:p1XH": ("perso", "opus-5.5")}, now=now) == \
-        "perso  opus-5.5  hebdo 83% (reset 3j19h)  ⛁ 18% (175k)"
+        "perso  opus-5.5  5h 0% · hebdo 83% (reset 3j19h)  ⛁ 18% (175k)"
     os.utime(path, (now - monitor.SNAPSHOT_FRESH_S - 1,) * 2)  # stale: back to usagebar
     monkeypatch.setattr(monitor, "cached_quotas", lambda account, now: [])
     assert monitor.tabbar_line(agents, {"w31:p1XH": ("perso", "opus-5.5")}, now=now) == \
-        "perso  opus-5.5  hebdo 1% (reset 9j)  ⛁ old"
+        "perso  opus-5.5  5h 0% · hebdo 1% (reset 9j)  ⛁ old"
 
 
 def test_prune_snapshots_keeps_live_panes_only(tmp_path):
