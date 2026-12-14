@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import traceback
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +45,7 @@ import worktrees
 PLUGIN_ID = "chrysa.agent-info"
 SOURCE = f"plugin:{PLUGIN_ID}"
 POLL_S = 8
+TABBAR_S = 1  # tab bar KPIs (plan windows, context): refreshed this often between ticks
 TTL_MS = POLL_S * 20 * 1000
 REFRESH_S = TTL_MS / 1000 / 3  # republish unchanged tokens before herdr expires them
 TAIL_BYTES = 256 * 1024
@@ -344,21 +346,53 @@ def cached_quotas(account, now, home=HOME):
     return parts
 
 
-def tabbar_line(agents, accounts, now=None):
-    """account  model  plan windows (% used, time to reset)  context, for the focused
-    agent; "" when none is focused. From the pane's status line input (fresh on every
-    message), else usagebar's cache, else its tokens."""
-    agent = next((a for a in agents if a.get("focused")), None)
-    if not agent:
-        return ""
+def kpi_groups(agent, accounts, now=None):
+    """[(kind, [texts])] for the focused agent: account, model, quota, context. Kinds
+    let the panel colour them (header.py); the tab bar prints them plain. From the
+    pane's status line input (fresh on every message), else usagebar's cache, else
+    its tokens."""
     now = time.time() if now is None else now
     account, model = accounts.get(agent["pane_id"], (None, None))
     tokens = agent.get("tokens") or {}
     snapshot = statusline_snapshot(agent["pane_id"], now) or {}
-    quotas = snapshot_quotas(snapshot, now) or cached_quotas(account, now) or quota_parts(tokens)
-    context = snapshot_context(snapshot)
-    tail = [" · ".join(quotas), context or tokens.get("context_meter")] if quotas else [context or tokens.get("context")]
-    return "  ".join(CONTROL.sub("", str(p)) for p in (account, model, *tail) if p)
+    quotas = (
+        snapshot_quotas(snapshot, now)
+        or cached_quotas(account, now)
+        or quota_parts(tokens)
+    )
+    meter = tokens.get("context_meter") if quotas else tokens.get("context")
+    context = snapshot_context(snapshot) or meter
+    return [
+        ("account", [account]),
+        ("model", [model]),
+        ("quota", quotas),
+        ("context", [context]),
+    ]
+
+
+def kpi_line(groups):
+    """The tab bar text: groups separated by two spaces, quota parts by " · "."""
+    texts = [" · ".join(str(t) for t in texts if t) for _, texts in groups]
+    return "  ".join(CONTROL.sub("", t) for t in texts if t)
+
+
+def tabbar_line(agents, accounts, now=None):
+    """account  model  plan windows (% used, time to reset)  context, for the focused
+    agent; "" when none is focused."""
+    agent = next((a for a in agents if a.get("focused")), None)
+    if not agent:
+        return ""
+    return kpi_line(kpi_groups(agent, accounts, now))
+
+
+def refresh_tabbar(state):
+    """Tab bar KPIs from the last tick's agents: file reads only, no herdr calls."""
+    line = tabbar_line(state.get("agents", []), state["accounts"])
+    if line != state.get("tabbar"):
+        write_tabbar(line)
+        state["tabbar"] = line
+
+
 
 
 def write_tabbar(line, path=None):
@@ -664,7 +698,8 @@ def agent_icon(agent, sub_statuses):
 # daemon moves them. Nothing is listed by hand: folders come from the panes'
 # cwd, colors from the agents' accounts.
 ECOSYSTEM_ACCOUNTS = ("pro", "perso")  # accounts with a space color of their own
-NAME_TOKENS = tuple(f"space_{state}_{eco}" for state in ("busy", "idle") for eco in ("pro", "perso", "other"))
+NAME_STATES = ("blocked", "working", "done", "idle")  # the space's worst state: its name's colour
+NAME_TOKENS = tuple(f"space_{state}" for state in NAME_STATES)
 WAIT_ROWS = 3
 WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
 # Same line: agents and subagents counted per state, one group per account in its
@@ -672,7 +707,6 @@ WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
 # also in a space where every agent sits idle.
 COUNT_TOKENS = tuple(f"count_{name}" for name in (*NAMED_ACCOUNTS, "other"))
 AGENT_GLYPHS = {"blocked": "‼", "working": "◐", "done": "✓", "idle": "○"}
-ACTIVE_STATES = ("working", "blocked", "done")  # bold space name
 # Line 1 starts with space_icon, the most urgent state among the space's agents, only
 # when one works, waits on you or has finished, or when only its subagents, workflow
 # agents or background tasks work ("⑂", main agent idle or done). herdr's own
@@ -971,10 +1005,25 @@ def group_tokens(header, eco):
     return {name: header if name == f"group_{eco}" else None for name in GROUP_TOKENS}
 
 
-def name_tokens(shown, eco, busy):
-    """{space_<busy|idle>_<eco>: shown name, the other name tokens: None}."""
-    key = f"space_{'busy' if busy else 'idle'}_{eco}"
+def name_tokens(shown, state):
+    """{space_<state>: shown name, the other name tokens: None}."""
+    key = f"space_{state}"
     return {name: (shown or None) if name == key else None for name in NAME_TOKENS}
+
+
+def space_states(agents, details):
+    """workspace_id -> worst state of its agents: blocked > working (background tasks
+    count) > done > idle. A space without agents is idle."""
+    rank = {state: i for i, state in enumerate(NAME_STATES)}
+    worst = {}
+    for agent in agents:
+        ws = agent.get("workspace_id")
+        state = agent.get("agent_status")
+        if state not in rank or state == "idle":
+            state = "working" if background_only(agent, details) else "idle"
+        if rank[state] < rank.get(worst.get(ws), len(rank)):
+            worst[ws] = state
+    return worst
 
 
 def request(method, params):
@@ -1111,15 +1160,12 @@ def tick(shown, state=None, now=None):
     state["watch"] += [snapshot_path(a["pane_id"]) for a in agents if a.get("focused")]
     prune_snapshots(a["pane_id"] for a in agents)
     state["panes"] = [a["pane_id"] for a in agents]
-    line = tabbar_line(agents, state["accounts"])
-    if line != state.get("tabbar"):
-        write_tabbar(line)
-        state["tabbar"] = line
+    state["agents"] = agents
+    refresh_tabbar(state)
     subjects = space_tokens(agents, details)
     # Bold space name: an agent there works, waits on you or has finished. A space
     # whose agents all sit idle (herdr relaunches one in each space on restore) dims.
-    active = {a.get("workspace_id") for a in agents
-              if a.get("agent_status") in ACTIVE_STATES or background_only(a, details)}
+    states = space_states(agents, details)
     workspaces = herdr("workspace", "list").get("result", {}).get("workspaces", [])
     labels = [CONTROL.sub("", w.get("label") or "") for w in workspaces]
     notify_blocked(agents, state, {w.get("workspace_id"): label for w, label in zip(workspaces, labels)}, names)
@@ -1138,7 +1184,7 @@ def tick(shown, state=None, now=None):
     spaces = {
         f"ws:{ws}": {**dict.fromkeys(AGENT_TOKENS), **subjects.get(ws, {}),
                      **icon_tokens(subjects.get(ws, {}).get("space_icon"), ws in parents),
-                     **name_tokens(display[ws], ecos[ws], ws in active),
+                     **name_tokens(display[ws], states.get(ws, "idle")),
                      # the header belongs to the parent's row of children: the parent's color
                      **group_tokens(headers.get(ws), ecos.get(parents.get(ws), ecos[ws]))}
         for ws, _, _ in listed
@@ -1175,9 +1221,13 @@ def daemon():
     state = {**new_state(), "since": load_since(), "marked": load_marked()}
     saved = json.dumps(state["since"])
     stream, snapshots_at = events.EventStream(), 0.0
-    while failures < 10:
+    # Never give up: a vanished pane or a herdr restart must not kill the monitor.
+    # Errors go to daemon.log; repeated failures back off instead of exiting.
+    while True:
         try:
-            if time.monotonic() - snapshots_at >= POLL_S:  # docker ps / ss: slow, not urgent
+            if (
+                time.monotonic() - snapshots_at >= POLL_S
+            ):  # docker ps / ss: slow, not urgent
                 services.save_snapshots()
                 snapshots_at = time.monotonic()
             tick(shown, state)
@@ -1188,18 +1238,27 @@ def daemon():
             failures = 0
         except Exception:
             failures += 1
-        wait_for_change(stream, state["watch"], POLL_S)
+            traceback.print_exc()
+            sys.stderr.flush()
+            time.sleep(min(60.0, 2.0 ** min(failures, 6)))
+            continue
+        wait_for_change(stream, state["watch"], POLL_S, on_step=lambda: refresh_tabbar(state))
 
 
-def wait_for_change(stream, watch, longest):
-    """Until a herdr event, a watched file changes, or longest seconds (ages, stalls)."""
+def wait_for_change(stream, watch, longest, on_step=None):
+    """Until a herdr event, a watched file changes, or longest seconds (ages, stalls).
+    on_step runs every TABBAR_S while waiting, so the tab bar KPIs stay fresh."""
     deadline = time.monotonic() + longest
     before = events.file_signature(watch)
+    next_step = time.monotonic() + TABBAR_S
     while time.monotonic() < deadline:
         if stream.wait(min(events.FILE_CHECK_S, max(0.0, deadline - time.monotonic()))):
             return
         if events.file_signature(watch) != before:
             return
+        if on_step and time.monotonic() >= next_step:
+            on_step()
+            next_step = time.monotonic() + TABBAR_S
 
 
 def mark_tabs_once():
@@ -1222,13 +1281,14 @@ def ensure():
     if running_pid():
         return
     os.makedirs(STATE_DIR, exist_ok=True)
-    subprocess.Popen(
-        [sys.executable, os.path.abspath(__file__), "daemon"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    with open(os.path.join(STATE_DIR, "daemon.log"), "ab") as log:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
 
 
 def stop():

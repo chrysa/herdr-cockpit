@@ -283,10 +283,10 @@ def test_tick_publishes_space_tokens_and_clears_emptied_spaces(monkeypatch):
     workspaces.pop()
     monitor.tick(shown, state)
     assert spaces == [
-        # colors from the agents' account (pro here), not the name; no agent ever: grey
-        ("w1", {**waits("‼ x", icon="‼", pro="‼1"), **names(space_busy_pro="chrysa")}),
-        ("w2", {**waits(), **names(space_idle_other="padam-av")}),
-        ("w1", {**waits(), **names(space_idle_pro="chrysa")}),  # agent gone: color kept
+        # colour from the space's worst agent state (blocked here); no agent ever: idle grey
+        ("w1", {**waits("‼ x", icon="‼", pro="‼1"), **names(space_blocked="chrysa")}),
+        ("w2", {**waits(), **names(space_idle="padam-av")}),
+        ("w1", {**waits(), **names(space_idle="chrysa")}),  # agent gone: color kept
         ("w2", {}),  # space closed: tokens cleared
     ]
 
@@ -361,8 +361,8 @@ def test_group_tokens_set_exactly_one():
 
 def test_name_tokens_set_exactly_one():
     only_names = {name: None for name in monitor.NAME_TOKENS}
-    assert monitor.name_tokens("└ GHA", "pro", busy=False) == {**only_names, "space_idle_pro": "└ GHA"}
-    assert monitor.name_tokens("", "other", busy=True) == only_names
+    assert monitor.name_tokens("└ GHA", "idle") == {**only_names, "space_idle": "└ GHA"}
+    assert monitor.name_tokens("", "working") == only_names
 
 
 def test_space_folders_prefer_the_pane_named_like_the_space():
@@ -444,7 +444,7 @@ def test_tick_groups_spaces_by_folder(monkeypatch):
     monkeypatch.setattr(monitor, "request", lambda method, params: moved.append((method, params)) or {})
     state = monitor.new_state()
     monitor.tick({"_refreshed": 10 ** 12}, state)
-    assert dict(spaces)["w3"] == {**waits(), **names(space_idle_other="└ plateform_socle")}
+    assert dict(spaces)["w3"] == {**waits(), **names(space_idle="└ plateform_socle")}
     assert moved == [("workspace.move", {"workspace_id": "w3", "insert_index": 1})]
     monitor.tick({"_refreshed": 10 ** 12}, state)  # herdr did not take it: not asked again
     assert len(moved) == 1
@@ -609,7 +609,7 @@ def test_spaces_with_only_idle_agents_are_dimmed(monkeypatch):
     monkeypatch.setattr(monitor, "publish_space", lambda ws, tokens: spaces.append((ws, tokens)))
     monitor.tick({"_refreshed": 10 ** 12})
     named = {ws: {k: v for k, v in t.items() if k.startswith("space_") and v} for ws, t in spaces}
-    assert named == {"w1": {"space_idle_perso": "chrysa"}, "w2": {"space_icon": "✓", "space_busy_perso": "padam-av"}}
+    assert named == {"w1": {"space_idle": "chrysa"}, "w2": {"space_icon": "✓", "space_done": "padam-av"}}
 
 
 def test_a_child_space_shows_its_icon_after_its_name(monkeypatch):
@@ -626,7 +626,7 @@ def test_a_child_space_shows_its_icon_after_its_name(monkeypatch):
     monitor.tick({"_refreshed": 10 ** 12})
     assert (spaces["w1"]["space_icon"], spaces["w1"][monitor.CHILD_ICON]) == ("◐", None)
     assert (spaces["w2"]["space_icon"], spaces["w2"][monitor.CHILD_ICON]) == (None, "‼")
-    assert spaces["w2"]["space_busy_pro"] == "└ GHA"
+    assert spaces["w2"]["space_blocked"] == "└ GHA"
 
 
 def test_sub_tokens_summarize_for_an_agent_you_are_not_on():
@@ -724,3 +724,15 @@ def test_containers_add_refuses_a_missing_folder(monkeypatch, tmp_path):
         assert "not a directory" in str(error)
     else:
         raise AssertionError("expected refusal")
+
+
+def test_kpi_groups_and_tab_bar_line_share_the_same_text():
+    import monitor
+
+    agent = {"pane_id": "p1", "focused": True, "tokens": {}}
+    accounts = {"p1": ("perso", "haiku-5.5")}
+    groups = monitor.kpi_groups(agent, accounts, now=0)
+    kinds = [kind for kind, _ in groups]
+    assert kinds == ["account", "model", "quota", "context"]
+    assert monitor.tabbar_line([agent], accounts, now=0) == monitor.kpi_line(groups)
+    assert monitor.tabbar_line([{"pane_id": "p2"}], accounts) == ""
