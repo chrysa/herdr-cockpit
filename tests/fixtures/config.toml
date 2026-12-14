@@ -86,10 +86,8 @@ rows = [
   [{ token = "$space_icon", bold = true, rules = [{ equals = "‼", fg = "#f38ba8" },
      { equals = "◐", fg = "#fab387" }, { equals = "✓", fg = "#cba6f7" },
      { equals = "⑂", fg = "#89b4fa" }] },
-   { token = "$space_busy_pro", fg = "#89dceb", bold = true }, { token = "$space_busy_perso", fg = "#f9e2af", bold = true },
-   { token = "$space_busy_other", fg = "#cdd6f4", bold = true },
-   { token = "$space_idle_pro", fg = "#9399b2", dim = true }, { token = "$space_idle_perso", fg = "#9399b2", dim = true },
-   { token = "$space_idle_other", fg = "#9399b2", dim = true },
+   { token = "$space_blocked", fg = "#f38ba8", bold = true }, { token = "$space_working", fg = "#fab387", bold = true },
+   { token = "$space_done", fg = "#cba6f7", bold = true }, { token = "$space_idle", fg = "#9399b2", dim = true },
    { token = "$child_icon", bold = true, rules = [{ equals = "‼", fg = "#f38ba8" },
      { equals = "◐", fg = "#fab387" }, { equals = "✓", fg = "#cba6f7" },
      { equals = "⑂", fg = "#89b4fa" }] },
@@ -189,6 +187,12 @@ key = "prefix+ctrl+d"
 type = "plugin_action"
 command = "chrysa.cockpit.agents-collapse"
 description = "agents: fold or unfold the focused space"
+
+[[keys.command]]
+key = "prefix+ctrl+y"
+type = "plugin_action"
+command = "chrysa.agent-info.resort"
+description = "agent-info: sort the spaces now"
 
 [[keys.command]]
 key = "prefix+ctrl+k"

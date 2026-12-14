@@ -14,6 +14,12 @@ on = "pane.created"
 command = ["python3", "monitor.py", "ensure"]
 
 [[actions]]
+id = "resort"
+title = "Agent info: sort the spaces now"
+contexts = ["global"]
+command = ["python3", "resort.py"]
+
+[[actions]]
 id = "stop"
 title = "Agent info: stop the token monitor"
 contexts = ["workspace"]

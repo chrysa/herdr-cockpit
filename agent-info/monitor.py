@@ -698,7 +698,8 @@ def agent_icon(agent, sub_statuses):
 # daemon moves them. Nothing is listed by hand: folders come from the panes'
 # cwd, colors from the agents' accounts.
 ECOSYSTEM_ACCOUNTS = ("pro", "perso")  # accounts with a space color of their own
-NAME_TOKENS = tuple(f"space_{state}_{eco}" for state in ("busy", "idle") for eco in ("pro", "perso", "other"))
+NAME_STATES = ("blocked", "working", "done", "idle")  # the space's worst state: its name's colour
+NAME_TOKENS = tuple(f"space_{state}" for state in NAME_STATES)
 WAIT_ROWS = 3
 WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
 # Same line: agents and subagents counted per state, one group per account in its
@@ -706,7 +707,6 @@ WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
 # also in a space where every agent sits idle.
 COUNT_TOKENS = tuple(f"count_{name}" for name in (*NAMED_ACCOUNTS, "other"))
 AGENT_GLYPHS = {"blocked": "‼", "working": "◐", "done": "✓", "idle": "○"}
-ACTIVE_STATES = ("working", "blocked", "done")  # bold space name
 # Line 1 starts with space_icon, the most urgent state among the space's agents, only
 # when one works, waits on you or has finished, or when only its subagents, workflow
 # agents or background tasks work ("⑂", main agent idle or done). herdr's own
@@ -1005,10 +1005,25 @@ def group_tokens(header, eco):
     return {name: header if name == f"group_{eco}" else None for name in GROUP_TOKENS}
 
 
-def name_tokens(shown, eco, busy):
-    """{space_<busy|idle>_<eco>: shown name, the other name tokens: None}."""
-    key = f"space_{'busy' if busy else 'idle'}_{eco}"
+def name_tokens(shown, state):
+    """{space_<state>: shown name, the other name tokens: None}."""
+    key = f"space_{state}"
     return {name: (shown or None) if name == key else None for name in NAME_TOKENS}
+
+
+def space_states(agents, details):
+    """workspace_id -> worst state of its agents: blocked > working (background tasks
+    count) > done > idle. A space without agents is idle."""
+    rank = {state: i for i, state in enumerate(NAME_STATES)}
+    worst = {}
+    for agent in agents:
+        ws = agent.get("workspace_id")
+        state = agent.get("agent_status")
+        if state not in rank or state == "idle":
+            state = "working" if background_only(agent, details) else "idle"
+        if rank[state] < rank.get(worst.get(ws), len(rank)):
+            worst[ws] = state
+    return worst
 
 
 def request(method, params):
@@ -1150,8 +1165,7 @@ def tick(shown, state=None, now=None):
     subjects = space_tokens(agents, details)
     # Bold space name: an agent there works, waits on you or has finished. A space
     # whose agents all sit idle (herdr relaunches one in each space on restore) dims.
-    active = {a.get("workspace_id") for a in agents
-              if a.get("agent_status") in ACTIVE_STATES or background_only(a, details)}
+    states = space_states(agents, details)
     workspaces = herdr("workspace", "list").get("result", {}).get("workspaces", [])
     labels = [CONTROL.sub("", w.get("label") or "") for w in workspaces]
     notify_blocked(agents, state, {w.get("workspace_id"): label for w, label in zip(workspaces, labels)}, names)
@@ -1170,7 +1184,7 @@ def tick(shown, state=None, now=None):
     spaces = {
         f"ws:{ws}": {**dict.fromkeys(AGENT_TOKENS), **subjects.get(ws, {}),
                      **icon_tokens(subjects.get(ws, {}).get("space_icon"), ws in parents),
-                     **name_tokens(display[ws], ecos[ws], ws in active),
+                     **name_tokens(display[ws], states.get(ws, "idle")),
                      # the header belongs to the parent's row of children: the parent's color
                      **group_tokens(headers.get(ws), ecos.get(parents.get(ws), ecos[ws]))}
         for ws, _, _ in listed
