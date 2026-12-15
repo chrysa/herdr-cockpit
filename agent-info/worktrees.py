@@ -45,16 +45,28 @@ def open_linked(panes, herdr, state):
     if not ENABLED:
         return
     attempted = state.setdefault("worktrees_tried", [])
-    known = listed_paths(herdr("worktree", "list"))
+    tops = []
     for pane in panes:
         path = pane.get("foreground_cwd") or pane.get("cwd")
         if not path or not os.path.isdir(path):
             continue
         top = checkout_of(path)
-        if not top or top in known or top in attempted:
+        if top and top not in attempted and top not in tops:
+            tops.append(top)
+    if not tops:
+        return
+    try:
+        known = listed_paths(herdr("worktree", "list"))
+    except RuntimeError:  # herdr refuses the list outside a git work tree: nothing is listed
+        known = set()
+    for top in tops:
+        if top in known:
             continue
         attempted.append(top)
-        herdr("worktree", "open", "--cwd", top)
+        try:
+            herdr("worktree", "open", "--cwd", top)
+        except RuntimeError:  # one bad checkout must not stop the tick
+            pass
     del attempted[:-200]  # bounded memory
 
 
