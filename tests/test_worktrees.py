@@ -92,3 +92,14 @@ def test_worktree_space_is_named_by_branch_under_its_repository(tmp_path):
     renamed, parents = monitor.worktree_spaces(listed)
     assert parents == {"wt": "main"}
     assert dict((ws, label) for ws, label, _ in renamed)["wt"] == worktrees.WORKTREE_MARK + " feat"
+
+
+def test_open_linked_survives_a_workspace_outside_git(tmp_path, monkeypatch):
+    def refuse(*args):
+        raise RuntimeError('{"error":{"code":"not_git_worktree"}}')
+
+    checkout = tmp_path / "wt"
+    checkout.mkdir()
+    monkeypatch.setattr(worktrees, "ENABLED", True)
+    monkeypatch.setattr(worktrees, "checkout_of", lambda path: str(checkout))
+    worktrees.open_linked([{"cwd": str(checkout)}], refuse, {})  # must not raise
