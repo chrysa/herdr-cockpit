@@ -1002,8 +1002,10 @@ def space_states(agents, details):
     for agent in agents:
         ws = agent.get("workspace_id")
         state = agent.get("agent_status")
-        if state not in rank or state == "idle":
-            state = "working" if background_only(agent, details) else "idle"
+        if background_only(agent, details):  # a subagent runs although the agent is done or idle
+            state = "working"
+        elif state not in rank:
+            state = "idle"
         if rank[state] < rank.get(worst.get(ws), len(rank)):
             worst[ws] = state
     return worst

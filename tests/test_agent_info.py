@@ -732,3 +732,12 @@ def test_tabbar_line_without_a_focused_agent_is_empty():
     assert monitor.tabbar_line([{"pane_id": "p2"}], {"p2": ("perso", "haiku-5.5")}) == ""
 
 
+
+
+def test_a_space_with_a_running_subagent_is_working_even_when_its_agent_is_done():
+    agents = [{"pane_id": "p1", "workspace_id": "w1", "agent_status": "done"},
+              {"pane_id": "p2", "workspace_id": "w2", "agent_status": "idle"},
+              {"pane_id": "p3", "workspace_id": "w3", "agent_status": "blocked"}]
+    details = {"p1": {"subs": ["running"]}, "p2": {"subs": ["running"]}, "p3": {"subs": ["running"]}}
+    assert monitor.space_states(agents, details) == {"w1": "working", "w2": "working", "w3": "blocked"}
+    assert monitor.space_states([{"pane_id": "p4", "workspace_id": "w4", "agent_status": "done"}], {}) == {"w4": "done"}
