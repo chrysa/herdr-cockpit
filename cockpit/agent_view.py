@@ -15,6 +15,7 @@ Usage: agent_view.py profile | active | space | sort | reset | apply
 import json
 import os
 import socket
+import struct
 import sys
 import time
 
@@ -32,15 +33,50 @@ def socket_path():
 
 
 # herdr drops agent views when its server exits. The space-switch hook re-applies
-# the view only when the server changed since the last apply (a new server makes a
-# new socket file): setting a view resets the Agents column, selection included,
-# so it must not happen on every switch.
+# the view only when the server changed since the last apply: setting a view resets
+# the Agents column, selection included, so it must not happen on every switch.
+# The server is identified by the PID of the process listening on the socket
+# (SO_PEERCRED) and its start time (/proc/<pid>/stat field 22): a restarted server
+# gets a new pair, even when its new socket file reuses the old inode and mtime.
 SERVER_MARK = os.path.join(STATE_DIR, "applied-server")
+STAT_STARTTIME = 19  # field 22 of /proc/<pid>/stat, counted after the "(comm)" field
+
+
+def server_pid(path):
+    """PID of the process listening on the socket, or 0 when unknown (non-Linux, no server)."""
+    peercred = getattr(socket, "SO_PEERCRED", None)
+    if peercred is None:
+        return 0
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(1)
+            sock.connect(path)
+            creds = sock.getsockopt(socket.SOL_SOCKET, peercred, struct.calcsize("3i"))
+    except OSError:
+        return 0
+    return struct.unpack("3i", creds)[0]
+
+
+def process_start(pid):
+    """Start time of a process in clock ticks since boot, or "" when unreadable."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            fields = fh.read().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return ""
+    return fields[STAT_STARTTIME] if len(fields) > STAT_STARTTIME else ""
 
 
 def server_id():
+    path = socket_path()
+    pid = server_pid(path)
+    start = process_start(pid) if pid else ""
+    if start:
+        return f"pid:{pid}:{start}"
+    # Fallback (no peer credentials or no /proc): the socket file identity. It can
+    # miss a restart that recreates the socket with the same inode and mtime.
     try:
-        st = os.stat(socket_path())
+        st = os.stat(path)
     except OSError:
         return ""
     return f"{st.st_ino}:{st.st_mtime_ns}"
