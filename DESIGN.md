@@ -39,7 +39,7 @@ the drift lines.
 
 - **J1 — Triage agents:** glance at the sidebar (state symbol, subject in the account colour,
   space dimmed) → `prefix+ctrl+a` active only or `prefix+ctrl+s` sort by attention → a herdr
-  toast names the current filter → `prefix+ctrl+z` shows every agent. Filters combine and are
+  toast names the current filter → `prefix+ctrl+k` focuses the first agent waiting on you in this space → `prefix+ctrl+d` folds the focused space out of the column → `prefix+ctrl+z` shows every agent. Filters combine and are
   re-applied at server start. **[implemented]** ([agent_view.py](cockpit/agent_view.py))
 - **J2 — Project services:** `prefix+ctrl+g` → split pane with containers and listening
   processes of the tab's git project and their URLs, refreshed every 2 s. Outside a git
@@ -144,6 +144,10 @@ No fonts, icons or images are shipped. Repository code: [MIT](LICENSE).
   | Date | Change | Checks run (tool, sizes, modes) | Result | Not run, and why |
   | --- | --- | --- | --- | --- |
   | 2026-11-08 | contract written from the code | source review | gaps listed in §11 | no terminal run: documentation-only change |
+  | 2026-11-13 | PR #75 merged (`prefix+ctrl+d` fold, `prefix+ctrl+k` focus waiting agent) | `uv run pytest` (all pass), `validate.py` ok, `setup.py --dry-run`, manual secret/injection review | merged as 88295c9 | no live herdr session check of the two keys; sidebar `‼` lines not clickable (no herdr API) |
+  | 2026-11-17 | container folders live (`containers add/remove`), config file read per tick, `resort.py`, failed moves logged and retried | `uv run pytest` (all pass), new tests for config and containers CLI | PR #82 | live sidebar not verified after the change; padam container left to the professional profile (scope rule) |
+  | 2026-11-16 | worktrees as herdr worktrees (PR #78), worktree spaces named by branch under their repo (PR #79), `shells.py` (PR #77) | `uv run pytest` (all pass), `ruff` on new files, real git worktree in tmp dirs | merged | live sidebar not verified: the daemon restart left spaces unsorted (130 pending `workspace.move`) and the daemon stopped twice; not fixed yet |
+  | 2026-11-13 | agent-panel pictograms missing locally | `setup.py` applied, `icons` = `nerd`, `herdr server reload-config` applied, `status.py` exit 0 | config reloaded | visual check not done in this session; if still missing, restart herdr server |
 
 ## 11. Open choices, known gaps and maintenance
 

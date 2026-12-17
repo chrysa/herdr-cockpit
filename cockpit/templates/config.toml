@@ -86,10 +86,8 @@ rows = [
   [{ token = "$space_icon", bold = true, rules = [{ equals = "{{symbols.blocked}}", fg = "{{states.blocked}}" },
      { equals = "{{symbols.working}}", fg = "{{states.working}}" }, { equals = "{{symbols.done}}", fg = "{{states.done}}" },
      { equals = "{{symbols.branch}}", fg = "{{states.background}}" }] },
-   { token = "$space_busy_pro", fg = "{{accounts.pro}}", bold = true }, { token = "$space_busy_perso", fg = "{{accounts.perso}}", bold = true },
-   { token = "$space_busy_other", fg = "{{colors.text}}", bold = true },
-   { token = "$space_idle_pro", fg = "{{colors.overlay}}", dim = true }, { token = "$space_idle_perso", fg = "{{colors.overlay}}", dim = true },
-   { token = "$space_idle_other", fg = "{{colors.overlay}}", dim = true },
+   { token = "$space_blocked", fg = "{{states.blocked}}", bold = true }, { token = "$space_working", fg = "{{states.working}}", bold = true },
+   { token = "$space_done", fg = "{{states.done}}", bold = true }, { token = "$space_idle", fg = "{{colors.overlay}}", dim = true },
    { token = "$child_icon", bold = true, rules = [{ equals = "{{symbols.blocked}}", fg = "{{states.blocked}}" },
      { equals = "{{symbols.working}}", fg = "{{states.working}}" }, { equals = "{{symbols.done}}", fg = "{{states.done}}" },
      { equals = "{{symbols.branch}}", fg = "{{states.background}}" }] },
@@ -183,6 +181,24 @@ key = "prefix+ctrl+x"
 type = "plugin_action"
 command = "chrysa.cockpit.agents-space"
 description = "agents: selected space only"
+
+[[keys.command]]
+key = "prefix+ctrl+d"
+type = "plugin_action"
+command = "chrysa.cockpit.agents-collapse"
+description = "agents: fold or unfold the focused space"
+
+[[keys.command]]
+key = "prefix+ctrl+y"
+type = "plugin_action"
+command = "chrysa.agent-info.resort"
+description = "agent-info: sort the spaces now"
+
+[[keys.command]]
+key = "prefix+ctrl+k"
+type = "plugin_action"
+command = "chrysa.cockpit.agents-attention"
+description = "agents: focus the first agent waiting on you (this space)"
 
 [[keys.command]]
 key = "prefix+ctrl+s"

@@ -31,17 +31,21 @@ import socket
 import subprocess
 import sys
 import time
+import tomllib
+import traceback
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import events  # noqa: E402
-import services  # noqa: E402
-import subagents  # noqa: E402
+import events
+import services
+import subagents
 import tidy
+import worktrees
 
 PLUGIN_ID = "chrysa.agent-info"
 SOURCE = f"plugin:{PLUGIN_ID}"
 POLL_S = 8
+TABBAR_S = 1  # tab bar KPIs (plan windows, context): refreshed this often between ticks
 TTL_MS = POLL_S * 20 * 1000
 REFRESH_S = TTL_MS / 1000 / 3  # republish unchanged tokens before herdr expires them
 TAIL_BYTES = 256 * 1024
@@ -353,10 +357,25 @@ def tabbar_line(agents, accounts, now=None):
     account, model = accounts.get(agent["pane_id"], (None, None))
     tokens = agent.get("tokens") or {}
     snapshot = statusline_snapshot(agent["pane_id"], now) or {}
-    quotas = snapshot_quotas(snapshot, now) or cached_quotas(account, now) or quota_parts(tokens)
-    context = snapshot_context(snapshot)
-    tail = [" · ".join(quotas), context or tokens.get("context_meter")] if quotas else [context or tokens.get("context")]
-    return "  ".join(CONTROL.sub("", str(p)) for p in (account, model, *tail) if p)
+    quotas = (
+        snapshot_quotas(snapshot, now)
+        or cached_quotas(account, now)
+        or quota_parts(tokens)
+    )
+    meter = tokens.get("context_meter") if quotas else tokens.get("context")
+    context = snapshot_context(snapshot) or meter
+    parts = [account, model, " · ".join(quotas), context]
+    return "  ".join(CONTROL.sub("", str(p)) for p in parts if p)
+
+
+def refresh_tabbar(state):
+    """Tab bar KPIs from the last tick's agents: file reads only, no herdr calls."""
+    line = tabbar_line(state.get("agents", []), state["accounts"])
+    if line != state.get("tabbar"):
+        write_tabbar(line)
+        state["tabbar"] = line
+
+
 
 
 def write_tabbar(line, path=None):
@@ -654,15 +673,16 @@ def agent_icon(agent, sub_statuses):
 # must be in the token name. The ecosystem is the account most of the space's
 # agents run under (pro or perso, any other grey); a space without agents keeps
 # the last one seen there, else takes its nearest parent's. A space is the child
-# of the space whose folder holds its own (plateform_socle in
-# Forge-Stack-Workshop/), else of the space whose name plus "-" starts its own
-# (padam-av-GHA next to padam-av): it shows its name without the parent's
+# of the space whose folder holds its own (platform_core in
+# workspace/), else of the space whose name plus "-" starts its own
+# (app-ci next to app): it shows its name without the parent's
 # prefix behind a tree prefix ("├ GHA", "└ simul"). Spaces are kept in
 # alphabetical order at every level, each child right after its parent; the
 # daemon moves them. Nothing is listed by hand: folders come from the panes'
 # cwd, colors from the agents' accounts.
 ECOSYSTEM_ACCOUNTS = ("pro", "perso")  # accounts with a space color of their own
-NAME_TOKENS = tuple(f"space_{state}_{eco}" for state in ("busy", "idle") for eco in ("pro", "perso", "other"))
+NAME_STATES = ("blocked", "working", "done", "idle")  # the space's worst state: its name's colour
+NAME_TOKENS = tuple(f"space_{state}" for state in NAME_STATES)
 WAIT_ROWS = 3
 WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
 # Same line: agents and subagents counted per state, one group per account in its
@@ -670,7 +690,6 @@ WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
 # also in a space where every agent sits idle.
 COUNT_TOKENS = tuple(f"count_{name}" for name in (*NAMED_ACCOUNTS, "other"))
 AGENT_GLYPHS = {"blocked": "‼", "working": "◐", "done": "✓", "idle": "○"}
-ACTIVE_STATES = ("working", "blocked", "done")  # bold space name
 # Line 1 starts with space_icon, the most urgent state among the space's agents, only
 # when one works, waits on you or has finished, or when only its subagents, workflow
 # agents or background tasks work ("⑂", main agent idle or done). herdr's own
@@ -683,7 +702,7 @@ AGENT_TOKENS = ("space_icon", *WAIT_TOKENS, *COUNT_TOKENS)
 # after every custom token, so an icon in front would push the tree glyphs right.
 CHILD_ICON = "child_icon"
 # Above line 1, on the first space of a sibling group only: the group's header
-# ("└ plateform" over "├ charts", "├ service_catalog", "└ socle"), one token per
+# ("└ platform" over "├ charts", "├ service_catalog", "└ socle"), one token per
 # ecosystem color like the names.
 GROUP_TOKENS = tuple(f"group_{eco}" for eco in ("pro", "perso", "other"))
 SPACE_TOKENS = (*AGENT_TOKENS, CHILD_ICON, *NAME_TOKENS, *GROUP_TOKENS)
@@ -747,18 +766,38 @@ def inside(folder, parent):
     return bool(folder and parent) and folder != parent and folder.startswith(parent.rstrip("/") + "/")
 
 
-def space_parents(spaces):
+CONFIG = os.environ.get("AGENT_INFO_CONFIG") or os.path.join(HOME, ".config", "chrysa.cockpit", "agent-info.toml")
+# Folders that hold other spaces' folders: `containers = [...]` in CONFIG (read at every tick),
+# plus AGENT_INFO_CONTAINERS (paths joined by os.pathsep). A space's folder under a container's
+# folder => child of that space. Any other folder never makes a parent.
+
+
+def load_containers():
+    """Container folders, normalised: from CONFIG and AGENT_INFO_CONTAINERS."""
+    found = {os.path.normpath(os.path.expanduser(p)) for p in os.environ.get("AGENT_INFO_CONTAINERS", "").split(os.pathsep) if p}
+    try:
+        with open(CONFIG, "rb") as fh:
+            listed = tomllib.load(fh).get("containers", [])
+    except (OSError, ValueError):
+        listed = []
+    found |= {os.path.normpath(os.path.expanduser(str(p))) for p in listed if p}
+    return found
+
+
+def space_parents(spaces, containers=None):
     """[(workspace_id, label, folder)] -> {workspace_id: parent workspace_id}.
 
-    The closest space whose folder holds this one's, else the longest label that plus
-    "-" starts this one's; the name wins when it is the more specific of the two
-    (padam-av-GHA in ~/padam/ goes under padam-av, itself in ~/padam/, not under the
-    space of ~/padam/). A name link that would close a loop is skipped.
+    The closest space whose folder is a container and holds this one's folder, else the
+    longest label that plus "-" starts this one's; the name wins when it is the more
+    specific of the two (app-ci in a container's folder goes under app, itself in that
+    container, not under the container's own space). A name link that would close a loop
+    is skipped.
     """
+    containers = load_containers() if containers is None else containers
     parents = {}
     for ws, _, folder in spaces:
         holders = [(len(other_folder), other) for other, _, other_folder in spaces
-                   if other != ws and inside(folder, other_folder)]
+                   if other != ws and other_folder in containers and inside(folder, other_folder)]
         if holders:
             parents[ws] = max(holders)[1]
 
@@ -797,11 +836,27 @@ def moves_to(current, wanted):
     return moves
 
 
+def worktree_spaces(listed):
+    """Worktree spaces: named by their branch behind worktrees.WORKTREE_MARK, under the space
+    of their main checkout (never by name or folder). Returns (listed, parents)."""
+    by_folder = {os.path.realpath(folder): ws for ws, _, folder in listed if folder}
+    renamed, forced = [], {}
+    for ws, label, folder in listed:
+        info = worktrees.worktree_of(folder) if folder and os.path.isdir(folder) else None
+        main = by_folder.get(os.path.realpath(info[0])) if info else None
+        if main and main != ws:
+            forced[ws] = main
+            label = f"{worktrees.WORKTREE_MARK} {info[1]}"
+        renamed.append((ws, label, folder))
+    parents = space_parents(renamed)
+    parents.update(forced)
+    return renamed, parents
+
+
 def short_name(label, parent_label):
     """label without the leading words it shares with its parent's label (case
-    ignored), at least its last word kept: padam-av-GHA under padam-av -> GHA,
-    padam-k8s under padam-av-and-more -> k8s, plateform_socle under
-    Forge-Stack-Workshop unchanged."""
+    ignored), at least its last word kept: app-ci under app -> ci,
+    app-k8s under app-and-more -> k8s, a label with no shared word unchanged."""
     if parent_label is None:
         return label
     words, parent_words = WORDS.findall(label), WORDS.findall(parent_label)
@@ -812,7 +867,7 @@ def short_name(label, parent_label):
     return "".join(words[shared:])
 
 
-WORDS = re.compile(r"[^-_. ]+[-_. ]*")  # "plateform_socle" -> "plateform_", "socle"
+WORDS = re.compile(r"[^-_. ]+[-_. ]*")  # "platform_core" -> "platform_", "core"
 INDENT = "\u2800\u2800"  # a blank tree unit; herdr trims spaces around a token, not this blank
 
 
@@ -821,7 +876,7 @@ def word_key(word):
 
 
 def near(a, b):
-    """Same word, or (5+ letters) one letter added, dropped or changed: plateform ~ platform."""
+    """Same word, or (5+ letters) one letter added, dropped or changed: colour ~ color."""
     if a == b:
         return True
     if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1:
@@ -835,7 +890,7 @@ def near(a, b):
 def sibling_groups(spaces, parents):
     """Children of one parent whose names start with the same word (one letter of
     difference allowed) -> {workspace_id: (header, rest)}: header is the shared start
-    in its most common spelling ("plateform"), rest what each one keeps ("socle")."""
+    in its most common spelling ("colour"), rest what each one keeps ("dark")."""
     label_of = {ws: label for ws, label, _ in spaces}
     rests = {ws: short_name(label, label_of.get(parents.get(ws))) for ws, label, _ in spaces if ws in parents}
     clusters = {}
@@ -878,7 +933,7 @@ def space_tree(spaces, parents, groups):
     keeps its members together, alphabetically too.
     names: a root keeps its label; a child shows a tree prefix and its short name
     ("├ GHA", "└ supervision-interface", "⠀⠀├ socle").
-    headers: on a group's first member only, the group's own tree line ("└ plateform").
+    headers: on a group's first member only, the group's own tree line ("└ platform").
     That member's name is then its space's second row, which herdr indents by 2
     columns: its prefix drops its first unit.
     """
@@ -933,10 +988,27 @@ def group_tokens(header, eco):
     return {name: header if name == f"group_{eco}" else None for name in GROUP_TOKENS}
 
 
-def name_tokens(shown, eco, busy):
-    """{space_<busy|idle>_<eco>: shown name, the other name tokens: None}."""
-    key = f"space_{'busy' if busy else 'idle'}_{eco}"
+def name_tokens(shown, state):
+    """{space_<state>: shown name, the other name tokens: None}."""
+    key = f"space_{state}"
     return {name: (shown or None) if name == key else None for name in NAME_TOKENS}
+
+
+def space_states(agents, details):
+    """workspace_id -> worst state of its agents: blocked > working (background tasks
+    count) > done > idle. A space without agents is idle."""
+    rank = {state: i for i, state in enumerate(NAME_STATES)}
+    worst = {}
+    for agent in agents:
+        ws = agent.get("workspace_id")
+        state = agent.get("agent_status")
+        if background_only(agent, details):  # a subagent runs although the agent is done or idle
+            state = "working"
+        elif state not in rank:
+            state = "idle"
+        if rank[state] < rank.get(worst.get(ws), len(rank)):
+            worst[ws] = state
+    return worst
 
 
 def request(method, params):
@@ -958,15 +1030,21 @@ def request(method, params):
 
 
 def group_spaces(ids, wanted, state):
-    """Move spaces into the wanted order; an order herdr did not take is not retried."""
+    """Move spaces into the wanted order. A move that fails is logged and the order is retried
+    on the next tick (tried_order is set only when every move went through)."""
     if wanted == ids:
         state["tried_order"] = None
         return
     if state.get("tried_order") == wanted:
         return
-    state["tried_order"] = wanted
+    failed = 0
     for ws, index in moves_to(ids, wanted):
-        request("workspace.move", {"workspace_id": ws, "insert_index": index})
+        try:
+            request("workspace.move", {"workspace_id": ws, "insert_index": index})
+        except (OSError, RuntimeError) as error:
+            failed += 1
+            print(f"workspace.move {ws} -> {index} failed: {error}", file=sys.stderr)
+    state["tried_order"] = None if failed else wanted
 
 
 def background_only(agent, details):
@@ -1067,15 +1145,12 @@ def tick(shown, state=None, now=None):
     state["watch"] += [snapshot_path(a["pane_id"]) for a in agents if a.get("focused")]
     prune_snapshots(a["pane_id"] for a in agents)
     state["panes"] = [a["pane_id"] for a in agents]
-    line = tabbar_line(agents, state["accounts"])
-    if line != state.get("tabbar"):
-        write_tabbar(line)
-        state["tabbar"] = line
+    state["agents"] = agents
+    refresh_tabbar(state)
     subjects = space_tokens(agents, details)
     # Bold space name: an agent there works, waits on you or has finished. A space
     # whose agents all sit idle (herdr relaunches one in each space on restore) dims.
-    active = {a.get("workspace_id") for a in agents
-              if a.get("agent_status") in ACTIVE_STATES or background_only(a, details)}
+    states = space_states(agents, details)
     workspaces = herdr("workspace", "list").get("result", {}).get("workspaces", [])
     labels = [CONTROL.sub("", w.get("label") or "") for w in workspaces]
     notify_blocked(agents, state, {w.get("workspace_id"): label for w, label in zip(workspaces, labels)}, names)
@@ -1084,7 +1159,7 @@ def tick(shown, state=None, now=None):
     folders = space_folders(workspaces, panes)
     listed = [(w["workspace_id"], label, folders.get(w["workspace_id"]))
               for w, label in zip(workspaces, labels) if w.get("workspace_id")]
-    parents = space_parents(listed)
+    listed, parents = worktree_spaces(listed)
     groups = sibling_groups(listed, parents)
     order, display, headers = space_tree(listed, parents, groups)
     accounts = {}
@@ -1094,7 +1169,7 @@ def tick(shown, state=None, now=None):
     spaces = {
         f"ws:{ws}": {**dict.fromkeys(AGENT_TOKENS), **subjects.get(ws, {}),
                      **icon_tokens(subjects.get(ws, {}).get("space_icon"), ws in parents),
-                     **name_tokens(display[ws], ecos[ws], ws in active),
+                     **name_tokens(display[ws], states.get(ws, "idle")),
                      # the header belongs to the parent's row of children: the parent's color
                      **group_tokens(headers.get(ws), ecos.get(parents.get(ws), ecos[ws]))}
         for ws, _, _ in listed
@@ -1112,6 +1187,7 @@ def tick(shown, state=None, now=None):
             except RuntimeError:
                 pass  # space closed meanwhile
     group_spaces([ws for ws, _, _ in listed], order, state)
+    worktrees.open_linked(panes, herdr, state)
     tidy.run(agents, panes, workspaces, folders, state["since"],
              {pane: info["subs"] for pane, info in details.items()}, names, state, now, herdr, herdr_text,
              lambda title, body: desktop_notify(title, body) if NOTIFY else None, CLOSED)
@@ -1130,9 +1206,13 @@ def daemon():
     state = {**new_state(), "since": load_since(), "marked": load_marked()}
     saved = json.dumps(state["since"])
     stream, snapshots_at = events.EventStream(), 0.0
-    while failures < 10:
+    # Never give up: a vanished pane or a herdr restart must not kill the monitor.
+    # Errors go to daemon.log; repeated failures back off instead of exiting.
+    while True:
         try:
-            if time.monotonic() - snapshots_at >= POLL_S:  # docker ps / ss: slow, not urgent
+            if (
+                time.monotonic() - snapshots_at >= POLL_S
+            ):  # docker ps / ss: slow, not urgent
                 services.save_snapshots()
                 snapshots_at = time.monotonic()
             tick(shown, state)
@@ -1143,18 +1223,27 @@ def daemon():
             failures = 0
         except Exception:
             failures += 1
-        wait_for_change(stream, state["watch"], POLL_S)
+            traceback.print_exc()
+            sys.stderr.flush()
+            time.sleep(min(60.0, 2.0 ** min(failures, 6)))
+            continue
+        wait_for_change(stream, state["watch"], POLL_S, on_step=lambda: refresh_tabbar(state))
 
 
-def wait_for_change(stream, watch, longest):
-    """Until a herdr event, a watched file changes, or longest seconds (ages, stalls)."""
+def wait_for_change(stream, watch, longest, on_step=None):
+    """Until a herdr event, a watched file changes, or longest seconds (ages, stalls).
+    on_step runs every TABBAR_S while waiting, so the tab bar KPIs stay fresh."""
     deadline = time.monotonic() + longest
     before = events.file_signature(watch)
+    next_step = time.monotonic() + TABBAR_S
     while time.monotonic() < deadline:
         if stream.wait(min(events.FILE_CHECK_S, max(0.0, deadline - time.monotonic()))):
             return
         if events.file_signature(watch) != before:
             return
+        if on_step and time.monotonic() >= next_step:
+            on_step()
+            next_step = time.monotonic() + TABBAR_S
 
 
 def mark_tabs_once():
@@ -1177,13 +1266,14 @@ def ensure():
     if running_pid():
         return
     os.makedirs(STATE_DIR, exist_ok=True)
-    subprocess.Popen(
-        [sys.executable, os.path.abspath(__file__), "daemon"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    with open(os.path.join(STATE_DIR, "daemon.log"), "ab") as log:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
 
 
 def stop():
@@ -1192,10 +1282,41 @@ def stop():
         os.kill(pid, signal.SIGTERM)
 
 
+def write_containers(folders):
+    """Rewrite CONFIG with the given container folders (atomic replace)."""
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    body = "".join(f'  "{p}",\n' for p in sorted(folders))
+    text = ("# Folders that hold other projects: a space whose folder sits under one of them nests under its space.\n"
+            "# Managed by `monitor.py containers add|remove`; read at every tick, no restart needed.\n"
+            f"containers = [\n{body}]\n")
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(text)
+    os.replace(tmp, CONFIG)
+
+
+def containers_command(args):
+    """containers list | add <folder> | remove <folder>: edits CONFIG; the daemon reads it next tick."""
+    action = args[0] if args else "list"
+    if action == "list":
+        print("\n".join(sorted(load_containers())))
+        return
+    if action not in ("add", "remove") or len(args) != 2:
+        sys.exit("usage: monitor.py containers list | add <folder> | remove <folder>")
+    folder = os.path.normpath(os.path.expanduser(args[1]))
+    if not os.path.isdir(folder):
+        sys.exit(f"not a directory: {folder}")
+    current = load_containers()
+    current.add(folder) if action == "add" else current.discard(folder)
+    write_containers(current)
+    print(f"{action} {folder}: {len(current)} container(s)")
+
+
 def main():
-    {"ensure": ensure, "daemon": daemon, "stop": stop, "tabs": mark_tabs_once}.get(
-        sys.argv[1] if len(sys.argv) > 1 else "ensure", ensure
-    )()
+    command = sys.argv[1] if len(sys.argv) > 1 else "ensure"
+    if command == "containers":
+        return containers_command(sys.argv[2:])
+    {"ensure": ensure, "daemon": daemon, "stop": stop, "tabs": mark_tabs_once}.get(command, ensure)()
 
 
 if __name__ == "__main__":

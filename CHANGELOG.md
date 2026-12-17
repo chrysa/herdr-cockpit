@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- agent-info: containers managed live: `monitor.py containers list | add | remove`, stored in `~/.config/chrysa.cockpit/agent-info.toml` (read every tick). `AGENT_INFO_CONTAINERS` still read.
+- agent-info: `resort.py` sorts the sidebar spaces once with `workspace.move` and reports moves left.
+- agent-info: `group_spaces` logs each failed `workspace.move` and retries the order on the next tick.
+- agent-info: a space nests under another by folder only when that space's folder is listed in `AGENT_INFO_CONTAINERS` (paths joined by `:`). Before, any folder holding another made it a parent (a project holding a repo became its parent). Name-based nesting is unchanged.
+- agent-info: a linked git worktree is opened once with `herdr worktree open --cwd` unless `herdr worktree list` already names it (`agent-info/worktrees.py`; `AGENT_INFO_WORKTREES=0` turns it off).
+- agent-info: a worktree space is named `⎇ <branch>` and sits under the space of its main checkout, not by name or folder (`worktree_spaces` in `monitor.py`).
+- `cockpit/shells.py`: lists herdr panes with no AI agent (space, pane id, cwd, terminal title); `--json` for scripts.
+- Known issue: the sidebar order is forced with `workspace.move` (`group_spaces`); a move that fails is not logged, and a daemon restart retries all moves. Pending fix: log errors and retry failed moves.
+- Known issue: `tick` raises when a pane vanishes between two ticks (`publish` → `RuntimeError`); the daemon exits after 10 failures in a row.
+- Known gaps: PR #74 (review subagents on sonnet) has failing CI checks, not merged. `status.py` does not check the agent-panel `icons` file; a missing pictogram setting is only found on screen.
+- Open: agent-panel untracked files (`.claude/`, `AGENTS.md`) to decide; flowy11 bandeau proposal; Claude sessions to restart for the To do and progress hooks.
+- `prefix+ctrl+k` focuses the first agent waiting on you in the focused space (`agent.focus`); the sidebar `‼` lines stay non-clickable, herdr exposes no sidebar click to plugins.
+- Agents column: `prefix+ctrl+d` folds or unfolds the focused space (its agents leave the column; the label counts the folded spaces). herdr 0.9.5 has no native sidebar fold or space filter, so the sidebar rows stay as they are.
 - agent-panel pinned to chrysa/agent-panel#10 (Nerd Font pictograms).
 - agent-panel shows Nerd Font pictograms (setup writes its `icons` file):
   tabs, Made/Apps/Refs rows by kind and file type, section headers; the

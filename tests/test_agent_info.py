@@ -1,9 +1,8 @@
 import json
 import os
 
-import pytest
-
 import monitor
+import pytest
 
 
 @pytest.mark.parametrize("raw, short", [
@@ -284,10 +283,10 @@ def test_tick_publishes_space_tokens_and_clears_emptied_spaces(monkeypatch):
     workspaces.pop()
     monitor.tick(shown, state)
     assert spaces == [
-        # colors from the agents' account (pro here), not the name; no agent ever: grey
-        ("w1", {**waits("‼ x", icon="‼", pro="‼1"), **names(space_busy_pro="chrysa")}),
-        ("w2", {**waits(), **names(space_idle_other="padam-av")}),
-        ("w1", {**waits(), **names(space_idle_pro="chrysa")}),  # agent gone: color kept
+        # colour from the space's worst agent state (blocked here); no agent ever: idle grey
+        ("w1", {**waits("‼ x", icon="‼", pro="‼1"), **names(space_blocked="chrysa")}),
+        ("w2", {**waits(), **names(space_idle="padam-av")}),
+        ("w1", {**waits(), **names(space_idle="chrysa")}),  # agent gone: color kept
         ("w2", {}),  # space closed: tokens cleared
     ]
 
@@ -362,8 +361,8 @@ def test_group_tokens_set_exactly_one():
 
 def test_name_tokens_set_exactly_one():
     only_names = {name: None for name in monitor.NAME_TOKENS}
-    assert monitor.name_tokens("└ GHA", "pro", busy=False) == {**only_names, "space_idle_pro": "└ GHA"}
-    assert monitor.name_tokens("", "other", busy=True) == only_names
+    assert monitor.name_tokens("└ GHA", "idle") == {**only_names, "space_idle": "└ GHA"}
+    assert monitor.name_tokens("", "working") == only_names
 
 
 def test_space_folders_prefer_the_pane_named_like_the_space():
@@ -383,14 +382,20 @@ SPACES = [("w1", "chrysa", "/p/chrysa"), ("w2", "Forge-Stack-Workshop", FSW), ("
 
 
 def test_space_parents_by_folder_then_by_name():
-    assert monitor.space_parents(SPACES) == {"w4": "w3", "w5": "w2", "w6": "w2", "w7": "w6", "w8": "w1"}
+    assert monitor.space_parents(SPACES, containers={FSW, f"{FSW}/platform-charts"}) == {"w4": "w3", "w5": "w2", "w6": "w2", "w7": "w6", "w8": "w1"}
+
+
+def test_a_folder_that_is_not_a_container_does_not_parent_its_subfolders():
+    spaces = [("w1", "audit", "/p"), ("w2", "herdr-cockpit", "/p/herdr-cockpit")]
+    assert monitor.space_parents(spaces, containers=set()) == {}
+    assert monitor.space_parents(spaces, containers={"/p"}) == {"w2": "w1"}
 
 
 def test_a_name_parent_inside_the_folder_parent_is_more_specific():
     spaces = [("w1", "padam-av-and-more", "/d/padam"), ("w2", "padam-av", "/d/padam/padam-av"),
               ("w3", "padam-av-GHA", "/d/padam/padam-av-GHA"), ("w4", "padam-k8s", "/d/padam/padam-k8s"),
               ("w5", "padam-av", "/d/padam/padam-av")]  # same name and folder as w2: w2, listed first, wins
-    parents = monitor.space_parents(spaces)
+    parents = monitor.space_parents(spaces, containers={"/d/padam"})
     assert parents == {"w2": "w1", "w3": "w2", "w4": "w1", "w5": "w1"}
     _, shown, headers = monitor.space_tree(spaces, parents, monitor.sibling_groups(spaces, parents))
     assert shown == {"w1": "padam-av-and-more", "w2": "├ av", "w5": "├ av", "w3": "│ └ GHA", "w4": "└ k8s"}
@@ -405,12 +410,12 @@ def test_short_name_drops_the_words_shared_with_the_parent():
 
 def test_space_parents_skip_a_name_link_that_closes_a_loop():
     spaces = [("w1", "a-b", "/x"), ("w2", "a", "/x/a")]  # w2 lives in w1's folder, w1 is named after w2
-    assert monitor.space_parents(spaces) == {"w2": "w1"}
+    assert monitor.space_parents(spaces, containers={"/x"}) == {"w2": "w1"}
 
 
 def test_spaces_sorted_alphabetically_children_under_their_parent_as_a_tree():
     ids = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]
-    parents = monitor.space_parents(SPACES)
+    parents = monitor.space_parents(SPACES, containers={FSW, f"{FSW}/platform-charts"})
     wanted, shown, headers = monitor.space_tree(SPACES, parents, monitor.sibling_groups(SPACES, parents))
     assert wanted == ["w1", "w8", "w2", "w6", "w7", "w5", "w3", "w4"]
     assert shown == {"w1": "chrysa", "w8": "└ site", "w2": "Forge-Stack-Workshop", "w6": "├ charts",
@@ -426,6 +431,7 @@ def test_spaces_sorted_alphabetically_children_under_their_parent_as_a_tree():
 
 
 def test_tick_groups_spaces_by_folder(monkeypatch):
+    monkeypatch.setattr(monitor, "load_containers", lambda: {FSW})
     spaces, moved = [], []
     workspaces = [{"workspace_id": "w1", "label": "Forge-Stack-Workshop"}, {"workspace_id": "w2", "label": "padam-av"},
                   {"workspace_id": "w3", "label": "plateform_socle"}]
@@ -438,7 +444,7 @@ def test_tick_groups_spaces_by_folder(monkeypatch):
     monkeypatch.setattr(monitor, "request", lambda method, params: moved.append((method, params)) or {})
     state = monitor.new_state()
     monitor.tick({"_refreshed": 10 ** 12}, state)
-    assert dict(spaces)["w3"] == {**waits(), **names(space_idle_other="└ plateform_socle")}
+    assert dict(spaces)["w3"] == {**waits(), **names(space_idle="└ plateform_socle")}
     assert moved == [("workspace.move", {"workspace_id": "w3", "insert_index": 1})]
     monitor.tick({"_refreshed": 10 ** 12}, state)  # herdr did not take it: not asked again
     assert len(moved) == 1
@@ -603,7 +609,7 @@ def test_spaces_with_only_idle_agents_are_dimmed(monkeypatch):
     monkeypatch.setattr(monitor, "publish_space", lambda ws, tokens: spaces.append((ws, tokens)))
     monitor.tick({"_refreshed": 10 ** 12})
     named = {ws: {k: v for k, v in t.items() if k.startswith("space_") and v} for ws, t in spaces}
-    assert named == {"w1": {"space_idle_perso": "chrysa"}, "w2": {"space_icon": "✓", "space_busy_perso": "padam-av"}}
+    assert named == {"w1": {"space_idle": "chrysa"}, "w2": {"space_icon": "✓", "space_done": "padam-av"}}
 
 
 def test_a_child_space_shows_its_icon_after_its_name(monkeypatch):
@@ -620,7 +626,7 @@ def test_a_child_space_shows_its_icon_after_its_name(monkeypatch):
     monitor.tick({"_refreshed": 10 ** 12})
     assert (spaces["w1"]["space_icon"], spaces["w1"][monitor.CHILD_ICON]) == ("◐", None)
     assert (spaces["w2"]["space_icon"], spaces["w2"][monitor.CHILD_ICON]) == (None, "‼")
-    assert spaces["w2"]["space_busy_pro"] == "└ GHA"
+    assert spaces["w2"]["space_blocked"] == "└ GHA"
 
 
 def test_sub_tokens_summarize_for_an_agent_you_are_not_on():
@@ -677,3 +683,61 @@ def test_header_uses_pictograms_only_when_the_panel_asks(monkeypatch):
     monkeypatch.delenv("AGENT_PANEL_ICONS")
     plain = importlib.reload(header)
     assert (plain.FOLDER, plain.BRANCH, plain.SERVER) == ("", "⑂ ", "")
+
+
+def test_containers_come_from_the_config_file(monkeypatch, tmp_path):
+    cfg = tmp_path / "agent-info.toml"
+    cfg.write_text('containers = ["/x/projects", "~/other"]\n')
+    monkeypatch.setattr(monitor, "CONFIG", str(cfg))
+    monkeypatch.delenv("AGENT_INFO_CONTAINERS", raising=False)
+    assert monitor.load_containers() == {"/x/projects", os.path.expanduser("~/other")}
+
+
+def test_missing_or_bad_config_means_no_containers(monkeypatch, tmp_path):
+    monkeypatch.setattr(monitor, "CONFIG", str(tmp_path / "absent.toml"))
+    monkeypatch.delenv("AGENT_INFO_CONTAINERS", raising=False)
+    assert monitor.load_containers() == set()
+    bad = tmp_path / "bad.toml"
+    bad.write_text("containers = [")
+    monkeypatch.setattr(monitor, "CONFIG", str(bad))
+    assert monitor.load_containers() == set()
+
+
+def test_containers_add_and_remove_rewrite_the_config(monkeypatch, tmp_path):
+    cfg = tmp_path / "agent-info.toml"
+    monkeypatch.setattr(monitor, "CONFIG", str(cfg))
+    monkeypatch.delenv("AGENT_INFO_CONTAINERS", raising=False)
+    folder = tmp_path / "projects"
+    folder.mkdir()
+    monitor.containers_command(["add", str(folder)])
+    assert monitor.load_containers() == {str(folder)}
+    monitor.containers_command(["remove", str(folder)])
+    assert monitor.load_containers() == set()
+    assert not (tmp_path / "agent-info.toml.tmp").exists()
+
+
+def test_containers_add_refuses_a_missing_folder(monkeypatch, tmp_path):
+    monkeypatch.setattr(monitor, "CONFIG", str(tmp_path / "agent-info.toml"))
+    try:
+        monitor.containers_command(["add", str(tmp_path / "nope")])
+    except SystemExit as error:
+        assert "not a directory" in str(error)
+    else:
+        raise AssertionError("expected refusal")
+
+
+def test_tabbar_line_without_a_focused_agent_is_empty():
+    import monitor
+
+    assert monitor.tabbar_line([{"pane_id": "p2"}], {"p2": ("perso", "haiku-5.5")}) == ""
+
+
+
+
+def test_a_space_with_a_running_subagent_is_working_even_when_its_agent_is_done():
+    agents = [{"pane_id": "p1", "workspace_id": "w1", "agent_status": "done"},
+              {"pane_id": "p2", "workspace_id": "w2", "agent_status": "idle"},
+              {"pane_id": "p3", "workspace_id": "w3", "agent_status": "blocked"}]
+    details = {"p1": {"subs": ["running"]}, "p2": {"subs": ["running"]}, "p3": {"subs": ["running"]}}
+    assert monitor.space_states(agents, details) == {"w1": "working", "w2": "working", "w3": "blocked"}
+    assert monitor.space_states([{"pane_id": "p4", "workspace_id": "w4", "agent_status": "done"}], {}) == {"w4": "done"}
