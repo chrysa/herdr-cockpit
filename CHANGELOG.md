@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- agent-info: a space with a running subagent shows `working` even when its agent is done or idle (#89).
+- agent-info: a workspace outside git no longer aborts the daemon tick; `herdr worktree list` and `worktree open` failures are contained (#90).
+- agent-info: the daemon survives errors (backoff, traceback to `daemon.log`), and the tab bar refreshes every second between ticks (#85).
+- agent-info: space name colours follow the state (`space_blocked|working|done|idle`), and `prefix+ctrl+y` runs `resort` (#85).
+- agent-info: the tab bar shows the 5h window only when Claude reports it; no `5h 0%` default (#86, #88). Shows only the focused profile.
+- agent-info: dead KPI helpers removed from the tab bar path (#87).
+- agent-info: spaces nest by folder only under listed containers (#82).
 - agent-panel pinned to chrysa/agent-panel#10 (Nerd Font pictograms).
 - agent-panel shows Nerd Font pictograms (setup writes its `icons` file):
   tabs, Made/Apps/Refs rows by kind and file type, section headers; the
