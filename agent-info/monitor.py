@@ -665,7 +665,7 @@ ECOSYSTEM_ACCOUNTS = ("pro", "perso")  # accounts with a space color of their ow
 NAME_TOKENS = tuple(f"space_{state}_{eco}" for state in ("busy", "idle") for eco in ("pro", "perso", "other"))
 WAIT_ROWS = 3
 WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
-# One sub-row per account under the space, in its color ("perso ‼1 ◐2 ○1 ⑂●2✓1"):
+# One sub-row per account under the space, in its color ("‼1 ◐2 ○1 ⑂●2✓1"):
 # count_<perso|pro|codex|other>, agents and subagents per state, idle agents (○) included,
 # also in a space where every agent sits idle.
 COUNT_TOKENS = tuple(f"count_{name}" for name in (*NAMED_ACCOUNTS, "other"))
@@ -700,11 +700,6 @@ def counts_label(statuses, sub_statuses):
     subs = "".join(f"{glyph}{sub_statuses.count(state)}" for state, glyph in subagents.GLYPHS.items()
                    if state in sub_statuses)
     return " ".join(parts + ([f"⑂{subs}"] if subs else [])) or None
-
-
-def account_row(name, label):
-    """"perso ◐1 ○1": the account's own sub-row under a space; None when it has no label."""
-    return f"{name} {label}" if label else None
 
 
 def space_ecosystems(ids, parents, accounts, memory):
@@ -1012,7 +1007,7 @@ def space_tokens(agents, details=None):
         tokens[ws] = {"space_icon": icon,
                       **{f"wait{i}": lines[i - 1] if i <= len(lines) else None for i in range(1, WAIT_ROWS + 1)},
                       "wait_more": f"+{extra} en attente" if extra > 0 else None,
-                      **{f"count_{name}": account_row(name, counts_label(*groups[name])) if name in groups else None
+                      **{f"count_{name}": counts_label(*groups[name]) if name in groups else None
                          for name in (*NAMED_ACCOUNTS, "other")}}
     return tokens
 
