@@ -695,11 +695,9 @@ def icon_tokens(icon, child):
 
 
 def counts_label(statuses, sub_statuses):
-    """"‼1 ◐2 ⑂●2✓1": agents then subagents per state, zeros left out; None if empty."""
+    """"‼1 ◐2 ○1 ⑂3": agents per state, then subagents as one total (narrow sidebar); zeros left out; None if empty."""
     parts = [f"{glyph}{statuses.count(state)}" for state, glyph in AGENT_GLYPHS.items() if state in statuses]
-    subs = "".join(f"{glyph}{sub_statuses.count(state)}" for state, glyph in subagents.GLYPHS.items()
-                   if state in sub_statuses)
-    return " ".join(parts + ([f"⑂{subs}"] if subs else [])) or None
+    return " ".join(parts + ([f"⑂{len(sub_statuses)}"] if sub_statuses else [])) or None
 
 
 def space_ecosystems(ids, parents, accounts, memory):

@@ -23,8 +23,8 @@ pane_history = true                   # keep pane output across a server restart
 # ── Display ──────────────────────────────────────────────────────────────────
 
 [ui]
-sidebar_width = 40                    # the longest folder name fits on an indented line
-sidebar_max_width = 40                # herdr caps the width at 36 by default
+sidebar_width = 30                    # 14-inch screens: names are cut with … past this width
+sidebar_max_width = 30                # herdr caps the width at 36 by default
 agent_panel_sort = "priority"         # attention queue, the order agent_view also uses
 status_indicators = "symbols"         # distinct shapes per state, not only colors
 pane_borders = "auto"                 # a split gets one thin divider, draggable with the mouse
@@ -90,13 +90,13 @@ rows = [
    { token = "$space_busy_other", fg = "#cdd6f4", bold = true },
    { token = "$space_idle_pro", fg = "#9399b2", dim = true }, { token = "$space_idle_perso", fg = "#9399b2", dim = true },
    { token = "$space_idle_other", fg = "#9399b2", dim = true },
+ { token = "$count_perso", fg = "#f9e2af", rules = [{ starts_with = "○", fg = "#9399b2", dim = true }] },
+   { token = "$count_pro", fg = "#89dceb", rules = [{ starts_with = "○", fg = "#9399b2", dim = true }] },
+   { token = "$count_codex", fg = "#a6e3a1", rules = [{ starts_with = "○", fg = "#9399b2", dim = true }] },
+   { token = "$count_other", fg = "#9399b2", rules = [{ starts_with = "○", dim = true }] },
    { token = "$child_icon", bold = true, rules = [{ equals = "‼", fg = "#f38ba8" },
      { equals = "◐", fg = "#fab387" }, { equals = "✓", fg = "#cba6f7" },
      { equals = "⑂", fg = "#89b4fa" }] }],
-  [{ token = "$count_perso", fg = "#f9e2af", rules = [{ starts_with = "○", fg = "#9399b2", dim = true }] }],
-  [{ token = "$count_pro", fg = "#89dceb", rules = [{ starts_with = "○", fg = "#9399b2", dim = true }] }],
-  [{ token = "$count_codex", fg = "#a6e3a1", rules = [{ starts_with = "○", fg = "#9399b2", dim = true }] }],
-  [{ token = "$count_other", fg = "#9399b2", rules = [{ starts_with = "○", dim = true }] }],
   [{ token = "$wait1", fg = "#f38ba8" }],
   [{ token = "$wait2", fg = "#f38ba8" }],
   [{ token = "$wait3", fg = "#f38ba8" }],
