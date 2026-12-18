@@ -12,7 +12,7 @@ What herdr and the plugin marketplace do not cover reliably:
   others cleared) so the sidebar colors the subject by account; and per space
   `$wait1`..`$wait3` ("‼ subject" of each agent waiting on you, longest wait
   first), `$wait_more` ("+2 en attente"), cleared when nobody waits, and
-  `$count_<perso|pro|codex|other>`: agents and subagents per state for that
+  `$count_<perso|pro|codex|other>`: a sub-row under the space, `◐1 ○1`, agents and subagents per state for that
   account ("‼1 ◐2 ○1 ⑂●2✓1").
 - **Agent rows**: `$agent_icon` (‼ ◐ ⑂ ✓, nothing when idle) and the name under
   `$topic_<account>`, or `$topic_idle` (dim grey) for an idle agent.

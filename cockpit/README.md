@@ -37,8 +37,8 @@ add it here and run setup.
   renders with no placeholder left, JSON/TOML parse, and `herdr config check`
   on the rendered config when herdr is installed.
 - `setup` prints its plan and refuses to apply from a checkout with
-  uncommitted changes or one that differs from `origin/main`
-  (`--force-local` overrides, with a warning).
+  uncommitted changes; a committed checkout that differs from `origin/main`
+  applies with a note.
 
 ## Tab bar
 
