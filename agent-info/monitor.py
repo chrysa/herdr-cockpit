@@ -892,6 +892,25 @@ def attention_ranks(agents, details=None):
     return ranks
 
 
+REORDER_S = 60  # the root order changes at most this often, unless a space starts or stops waiting
+
+
+def waiting_spaces(ranks):
+    """The spaces with an agent waiting on you."""
+    return {ws for ws, rank in ranks.items() if rank == ATTENTION_BLOCKED}
+
+
+def steady_ranks(ranks, state, now):
+    """Attention ranks the root order uses: the new ones when a space starts or stops
+    waiting on you, or REORDER_S after the last reorder; else the previous ones, so
+    spaces do not jump on every state change."""
+    previous = state.get("ranks")
+    if previous is None or waiting_spaces(previous) != waiting_spaces(ranks) or now - state.get("reordered", 0) >= REORDER_S:
+        state["ranks"], state["reordered"] = ranks, now
+        return ranks
+    return previous
+
+
 def space_tree(spaces, parents, groups, rank=None):
     """(order, names, headers) for the sidebar.
 
@@ -1112,7 +1131,8 @@ def tick(shown, state=None, now=None):
               for w, label in zip(workspaces, labels) if w.get("workspace_id")]
     parents = space_parents(listed)
     groups = sibling_groups(listed, parents)
-    order, display, headers = space_tree(listed, parents, groups, attention_ranks(agents, details))
+    ranks = steady_ranks(attention_ranks(agents, details), state, time.monotonic())
+    order, display, headers = space_tree(listed, parents, groups, ranks)
     accounts = {}
     for agent in agents:
         accounts.setdefault(agent.get("workspace_id"), []).append(details[agent["pane_id"]]["account"])

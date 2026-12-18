@@ -694,3 +694,16 @@ def test_root_spaces_sort_by_attention_then_name():
 def test_background_work_ranks_as_working():
     agents = [{"pane_id": "p", "workspace_id": "w", "agent_status": "idle"}]
     assert monitor.attention_ranks(agents, {"p": {"subs": ["running"]}}) == {"w": monitor.ATTENTION_WORKING}
+
+
+def test_root_order_holds_between_reorders_unless_a_space_starts_or_stops_waiting():
+    state = {}
+    first = {"w1": monitor.ATTENTION_IDLE, "w2": monitor.ATTENTION_WORKING}
+    assert monitor.steady_ranks(first, state, now=0) == first
+    flipped = {"w1": monitor.ATTENTION_WORKING, "w2": monitor.ATTENTION_IDLE}
+    assert monitor.steady_ranks(flipped, state, now=10) == first  # within REORDER_S: keep
+    blocked = {"w1": monitor.ATTENTION_BLOCKED, "w2": monitor.ATTENTION_IDLE}
+    assert monitor.steady_ranks(blocked, state, now=20) == blocked  # a space starts waiting
+    busier = {"w1": monitor.ATTENTION_BLOCKED, "w2": monitor.ATTENTION_WORKING}
+    assert monitor.steady_ranks(busier, state, now=30) == blocked  # same waiting set: keep
+    assert monitor.steady_ranks(flipped, state, now=20 + monitor.REORDER_S) == flipped  # timer
