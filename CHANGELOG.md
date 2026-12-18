@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Decision (2026-11-14): sorting the sidebar spaces by priority (urgency) is
+  dropped. Spaces keep the alphabetical order described below; urgency shows
+  through the Agents column sort (`prefix+ctrl+s`, sort by attention).
 - agent-panel pinned to chrysa/agent-panel#10 (Nerd Font pictograms).
 - agent-panel shows Nerd Font pictograms (setup writes its `icons` file):
   tabs, Made/Apps/Refs rows by kind and file type, section headers; the
