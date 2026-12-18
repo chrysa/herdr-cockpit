@@ -10,8 +10,8 @@ Steps, each skipped when already in place:
 5. enable the cockpit plugins, reload herdr.
 
 `--dry-run` prints the plan without touching anything. Without it, setup
-refuses to apply from a checkout with uncommitted changes or one that differs
-from origin/main (`--force-local` overrides, with a warning).
+refuses to apply from a checkout with uncommitted changes (a committed local
+state applies; a checkout that differs from origin/main gets a note).
 """
 import glob
 import json
@@ -288,16 +288,22 @@ def source_drift(root=os.path.dirname(ROOT), run=subprocess.run):
         return None  # installed from a release archive: nothing to compare
     if git("status", "--porcelain").stdout.strip():
         return "uncommitted changes in the cockpit checkout"
+    return None
+
+
+def source_note(root=os.path.dirname(ROOT), run=subprocess.run):
+    """A committed checkout that differs from origin/main: applied anyway, noted."""
+    def git(*args):
+        return run(["git", "-C", root, *args], capture_output=True, text=True)
     head = git("rev-parse", "HEAD").stdout.strip()
     upstream = git("rev-parse", "origin/main").stdout.strip()
     if upstream and head != upstream:
-        return "checkout differs from origin/main (commit and push, or pull, first)"
+        return "checkout differs from origin/main (not pushed yet)"
     return None
 
 
 def main():
     dry_run = "--dry-run" in sys.argv
-    force_local = "--force-local" in sys.argv
     plan = Setup(Paths(), dry_run=True).apply()
     if dry_run or not plan:
         for change in plan:
@@ -311,13 +317,14 @@ def main():
         print(f"refusing to apply: {herdr_detail}. The config uses keys this server does not know.")
         sys.exit(1)
     drift = source_drift()
-    if drift and not force_local:
-        print(f"refusing to apply: {drift}. Re-run with --force-local to apply anyway.")
+    if drift:
+        print(f"refusing to apply: {drift}. Commit or stash first.")
         for change in plan:
             print("would " + change)
         sys.exit(1)
-    if drift:
-        print(f"warning: {drift}; applying anyway (--force-local).")
+    note = source_note()
+    if note:
+        print(f"note: {note}; applying.")
     for change in Setup(Paths(), dry_run=False).apply():
         print(change)
 
