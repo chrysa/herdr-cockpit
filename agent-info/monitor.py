@@ -868,12 +868,37 @@ def sibling_groups(spaces, parents):
 BRANCH, LAST, PIPE = "├ ", "└ ", "│ "  # tree glyphs, one 2-column unit per level
 
 
-def space_tree(spaces, parents, groups):
+# Attention order of the root spaces: the most urgent first, idle last.
+ATTENTION_BLOCKED, ATTENTION_WORKING, ATTENTION_DONE, ATTENTION_IDLE = range(4)
+
+
+def attention_ranks(agents, details=None):
+    """workspace_id -> the most urgent rank of its agents (blocked < working or only
+    background work < done < idle); absent spaces sort as idle."""
+    details = details or {}
+    ranks = {}
+    for agent in agents:
+        status = agent.get("agent_status")
+        if status == "blocked":
+            rank = ATTENTION_BLOCKED
+        elif status == "working" or background_only(agent, details):
+            rank = ATTENTION_WORKING
+        elif status == "done":
+            rank = ATTENTION_DONE
+        else:
+            rank = ATTENTION_IDLE
+        ws = agent.get("workspace_id")
+        ranks[ws] = min(rank, ranks.get(ws, ATTENTION_IDLE))
+    return ranks
+
+
+def space_tree(spaces, parents, groups, rank=None):
     """(order, names, headers) for the sidebar.
 
     order: spaces sorted alphabetically (case-insensitive) at every level, each child
     right after its parent; a sibling group (sibling_groups) sorts by its header and
-    keeps its members together, alphabetically too.
+    keeps its members together, alphabetically too. rank (attention_ranks): root spaces
+    sort by it first, then by name; children and groups stay alphabetical.
     names: a root keeps its label; a child shows a tree prefix and its short name
     ("├ GHA", "└ supervision-interface", "⠀⠀├ socle").
     headers: on a group's first member only, the group's own tree line ("└ plateform").
@@ -919,7 +944,10 @@ def space_tree(spaces, parents, groups):
                 names[member] = f"{prefix}{rest(member)}"
                 walk(member, lead + cont + (INDENT if member_last else PIPE))
 
-    for root in sorted((ws for ws, _, _ in spaces if ws not in parents), key=lambda ws: key(label[ws])):
+    rank = rank or {}
+    roots = sorted((ws for ws, _, _ in spaces if ws not in parents),
+                   key=lambda ws: (rank.get(ws, ATTENTION_IDLE), key(label[ws])))
+    for root in roots:
         order.append(root)
         names[root] = label[root]
         walk(root, "")
@@ -1084,7 +1112,7 @@ def tick(shown, state=None, now=None):
               for w, label in zip(workspaces, labels) if w.get("workspace_id")]
     parents = space_parents(listed)
     groups = sibling_groups(listed, parents)
-    order, display, headers = space_tree(listed, parents, groups)
+    order, display, headers = space_tree(listed, parents, groups, attention_ranks(agents, details))
     accounts = {}
     for agent in agents:
         accounts.setdefault(agent.get("workspace_id"), []).append(details[agent["pane_id"]]["account"])
