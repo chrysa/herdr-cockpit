@@ -219,7 +219,7 @@ def test_topic_prefers_a_real_title(agent, topic):
 
 def waits(*lines, more=None, icon=None, **counts):
     return {"space_icon": icon, **{f"wait{i}": lines[i - 1] if i <= len(lines) else None for i in range(1, monitor.WAIT_ROWS + 1)},
-            "wait_more": more, **{f"count_{name}": counts.get(name) for name in ("perso", "pro", "codex", "other")}}
+            "wait_more": more, **{f"count_{name}": f"{name} {counts[name]}" if name in counts else None for name in ("perso", "pro", "codex", "other")}}
 
 
 def test_spaces_list_only_waiting_agents_longest_wait_first():
@@ -475,7 +475,7 @@ def test_space_counts_group_agents_and_subagents_by_account():
                "d": {"account": "default", "subs": []}}
     tokens = monitor.space_tokens(agents, details)["w1"]
     assert {k: v for k, v in tokens.items() if k.startswith("count_")} == {
-        "count_perso": "◐1 ○1 ⑂●2✓1", "count_pro": "✓1 ⑂✗1", "count_codex": None, "count_other": "○1"}
+        "count_perso": "perso ◐1 ○1 ⑂●2✓1", "count_pro": "pro ✓1 ⑂✗1", "count_codex": None, "count_other": "other ○1"}
 
 
 def test_idle_spaces_count_their_idle_agents():
@@ -485,8 +485,8 @@ def test_idle_spaces_count_their_idle_agents():
               {"pane_id": "d", "workspace_id": "w2", "agent_status": "working"}]
     details = {p: {"account": "perso"} for p in "abcd"}
     tokens = monitor.space_tokens(agents, details)
-    assert tokens["w1"]["count_perso"] == "○2"
-    assert tokens["w2"]["count_perso"] == "◐1 ○1"
+    assert tokens["w1"]["count_perso"] == "perso ○2"
+    assert tokens["w2"]["count_perso"] == "perso ◐1 ○1"
 
 
 def test_sub_tokens_list_then_overflow():
