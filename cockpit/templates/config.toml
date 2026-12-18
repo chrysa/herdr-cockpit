@@ -23,8 +23,8 @@ pane_history = true                   # keep pane output across a server restart
 # ── Display ──────────────────────────────────────────────────────────────────
 
 [ui]
-sidebar_width = 40                    # the longest folder name fits on an indented line
-sidebar_max_width = 40                # herdr caps the width at 36 by default
+sidebar_width = 30                    # 14-inch screens: names are cut with … past this width
+sidebar_max_width = 30                # herdr caps the width at 36 by default
 agent_panel_sort = "priority"         # attention queue, the order agent_view also uses
 status_indicators = "symbols"         # distinct shapes per state, not only colors
 pane_borders = "auto"                 # a split gets one thin divider, draggable with the mouse
@@ -90,13 +90,13 @@ rows = [
    { token = "$space_busy_other", fg = "{{colors.text}}", bold = true },
    { token = "$space_idle_pro", fg = "{{colors.overlay}}", dim = true }, { token = "$space_idle_perso", fg = "{{colors.overlay}}", dim = true },
    { token = "$space_idle_other", fg = "{{colors.overlay}}", dim = true },
+ { token = "$count_perso", fg = "{{accounts.perso}}", rules = [{ starts_with = "{{symbols.idle}}", fg = "{{colors.overlay}}", dim = true }] },
+   { token = "$count_pro", fg = "{{accounts.pro}}", rules = [{ starts_with = "{{symbols.idle}}", fg = "{{colors.overlay}}", dim = true }] },
+   { token = "$count_codex", fg = "{{accounts.codex}}", rules = [{ starts_with = "{{symbols.idle}}", fg = "{{colors.overlay}}", dim = true }] },
+   { token = "$count_other", fg = "{{accounts.other}}", rules = [{ starts_with = "{{symbols.idle}}", dim = true }] },
    { token = "$child_icon", bold = true, rules = [{ equals = "{{symbols.blocked}}", fg = "{{states.blocked}}" },
      { equals = "{{symbols.working}}", fg = "{{states.working}}" }, { equals = "{{symbols.done}}", fg = "{{states.done}}" },
      { equals = "{{symbols.branch}}", fg = "{{states.background}}" }] }],
-  [{ token = "$count_perso", fg = "{{accounts.perso}}", rules = [{ starts_with = "{{symbols.idle}}", fg = "{{colors.overlay}}", dim = true }] }],
-  [{ token = "$count_pro", fg = "{{accounts.pro}}", rules = [{ starts_with = "{{symbols.idle}}", fg = "{{colors.overlay}}", dim = true }] }],
-  [{ token = "$count_codex", fg = "{{accounts.codex}}", rules = [{ starts_with = "{{symbols.idle}}", fg = "{{colors.overlay}}", dim = true }] }],
-  [{ token = "$count_other", fg = "{{accounts.other}}", rules = [{ starts_with = "{{symbols.idle}}", dim = true }] }],
   [{ token = "$wait1", fg = "{{colors.red}}" }],
   [{ token = "$wait2", fg = "{{colors.red}}" }],
   [{ token = "$wait3", fg = "{{colors.red}}" }],
