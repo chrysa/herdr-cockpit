@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- agent-info: root spaces sort by attention (blocked, working or background work, done, idle), then by name. This supersedes the decision recorded in #97: the priority sort is back, on attention. Children and groups stay alphabetical.
+- agent-info: the root order holds for 60 s between reorders, unless a space starts or stops waiting on you, so spaces do not jump on every state change.
+- cockpit: each space shows one line per account (perso, pro, codex, other) with agent and subagent counts; subagents are one total (`⑂3`); the account name is not printed.
+- cockpit: sidebar width 30 for 14-inch screens.
+- cockpit: `setup` applies a committed checkout that is not yet pushed (a note, not a refusal); uncommitted changes still refuse. `--force-local` is no longer needed.
 - agent-panel pinned to chrysa/agent-panel#10 (Nerd Font pictograms).
 - agent-panel shows Nerd Font pictograms (setup writes its `icons` file):
   tabs, Made/Apps/Refs rows by kind and file type, section headers; the
