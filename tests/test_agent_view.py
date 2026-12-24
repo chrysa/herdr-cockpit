@@ -107,7 +107,10 @@ def test_refresh_reapplies_only_after_a_server_restart(monkeypatch, tmp_path):
     agent_view.main()  # never applied: apply
     agent_view.main()  # same server: nothing, the column keeps its selection
     assert calls == ["agent.view.set"]
+    old = sock.stat()
     sock.unlink()
     sock.write_text("")  # new server, new socket file
+    # The filesystem may reuse the inode within the same clock tick; a real restart is later.
+    os.utime(sock, ns=(old.st_atime_ns + 1_000_000_000, old.st_mtime_ns + 1_000_000_000))
     agent_view.main()
     assert calls == ["agent.view.set", "agent.view.set"]
