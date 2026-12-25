@@ -77,7 +77,7 @@ enabled = true
 [[plugin]]
 id = "agent-panel"
 source = "chrysa/agent-panel"  # fork of flowy11/agent-panel: header lines, shown marker, kept width, tab clicks, Made/Apps tabs, real-time redraw, Nerd Font pictograms
-ref = "2cea2f56666054820c7ef6d7bd5abc25ecceaa02"
+ref = "80f496af60ed2899d91129bff2c04640a869cf6a"
 enabled = true
 
 [[plugin]]
