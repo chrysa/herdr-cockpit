@@ -665,8 +665,8 @@ ECOSYSTEM_ACCOUNTS = ("pro", "perso")  # accounts with a space color of their ow
 NAME_TOKENS = tuple(f"space_{state}_{eco}" for state in ("busy", "idle") for eco in ("pro", "perso", "other"))
 WAIT_ROWS = 3
 WAIT_TOKENS = (*(f"wait{i}" for i in range(1, WAIT_ROWS + 1)), "wait_more")
-# Same line: agents and subagents counted per state, one group per account in its
-# color ("‼1 ◐2 ○1 ⑂●2✓1"): count_<perso|pro|codex|other>, idle agents (○) included,
+# One sub-row per account under the space, in its color ("‼1 ◐2 ○1 ⑂●2✓1"):
+# count_<perso|pro|codex|other>, agents and subagents per state, idle agents (○) included,
 # also in a space where every agent sits idle.
 COUNT_TOKENS = tuple(f"count_{name}" for name in (*NAMED_ACCOUNTS, "other"))
 AGENT_GLYPHS = {"blocked": "‼", "working": "◐", "done": "✓", "idle": "○"}
@@ -695,11 +695,9 @@ def icon_tokens(icon, child):
 
 
 def counts_label(statuses, sub_statuses):
-    """"‼1 ◐2 ⑂●2✓1": agents then subagents per state, zeros left out; None if empty."""
+    """"‼1 ◐2 ○1 ⑂3": agents per state, then subagents as one total (narrow sidebar); zeros left out; None if empty."""
     parts = [f"{glyph}{statuses.count(state)}" for state, glyph in AGENT_GLYPHS.items() if state in statuses]
-    subs = "".join(f"{glyph}{sub_statuses.count(state)}" for state, glyph in subagents.GLYPHS.items()
-                   if state in sub_statuses)
-    return " ".join(parts + ([f"⑂{subs}"] if subs else [])) or None
+    return " ".join(parts + ([f"⑂{len(sub_statuses)}"] if sub_statuses else [])) or None
 
 
 def space_ecosystems(ids, parents, accounts, memory):
