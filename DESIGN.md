@@ -159,5 +159,8 @@ No fonts, icons or images are shipped. Repository code: [MIT](LICENSE).
 - **Known gaps:** the cockpit manifest still starts and re-arms the shared daemon that ADR 0001
   removed, so that command fails at every start and workspace focus; the manifest description still says setup and status "arrive in the next
   releases"; a socket failure in a filter action gives no visible feedback.
+  The agent-panel fork (not in this repository) searched one Claude config dir and never
+  refreshed for a second profile; the fix is a local patch in `local-patches/`, lost on plugin update.
+  The Docker tests job of CI calls `make docker-test`, which the Makefile does not define (PR #84).
 - **Maintenance:** owner of this repository. Update this file with any change to the palette,
   templates, keys, pane wording or plugin manifests, and add an evidence row.
