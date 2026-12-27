@@ -104,7 +104,8 @@
       "Bash(rtk uv run mypy *)",
       "Bash(rtk uv sync *)",
       "Bash(python -m pytest *)",
-      "Bash(mypy *)"
+      "Bash(mypy *)",
+      "Bash(make help)"
     ]
   },
   "hooks": {
