@@ -4,6 +4,7 @@ import os
 import pytest
 
 import monitor
+import providers
 
 
 @pytest.mark.parametrize("raw, short", [
@@ -19,7 +20,7 @@ def test_claude_account_and_model_from_transcript(tmp_path, monkeypatch):
     project = tmp_path / ".claude-pro" / "projects" / "-home-x"
     project.mkdir(parents=True)
     (project / "abc.jsonl").write_text(json.dumps({"message": {"model": "claude-opus-5-5"}}) + "\n")
-    monkeypatch.setattr(monitor, "HOME", str(tmp_path))
+    monkeypatch.setattr(providers, "HOME", str(tmp_path))
     assert monitor.claude_info("abc") == ("opus-5.5", "pro")
     assert monitor.claude_info("missing") == (None, None)
 
@@ -50,7 +51,7 @@ def test_tick_publishes_only_changes(monkeypatch):
     # no state reported: idle, so no icon and the name under topic_idle (dim grey)
     assert published == [("p1", {"account": "perso", "model": "opus-5.5", "agent_icon": None,
                                  "topic_perso": None, "topic_pro": None, "topic_codex": None, "topic_other": None,
-                                 "topic_idle": "Fix the parser", "age": None, "doing": None,
+                                 "topic_idle": "Fix the parser", "age": None, "doing": None, "sep": None,
                                  **dict.fromkeys(monitor.SUB_TOKENS)})]
 
 
@@ -677,3 +678,79 @@ def test_header_uses_pictograms_only_when_the_panel_asks(monkeypatch):
     monkeypatch.delenv("AGENT_PANEL_ICONS")
     plain = importlib.reload(header)
     assert (plain.FOLDER, plain.BRANCH, plain.SERVER) == ("", "⑂ ", "")
+
+
+def test_codex_quotas_read_the_sessions_latest_rate_limits(tmp_path, monkeypatch):
+    now = 1_794_000_000
+    folder = tmp_path / ".codex" / "sessions" / "2026" / "11" / "02"
+    folder.mkdir(parents=True)
+    rollout = folder / "rollout-2026-11-02T18-33-39-abc123.jsonl"
+    old = '"primary":{"used_percent":3.0,"window_minutes":300,"resets_at":%d}' % (now + 60)
+    rollout.write_text(
+        json.dumps({"payload": {"rate_limits": {"primary": None}}}) + "\n"
+        + '{"rate_limits":{"primary":{"used_percent":9.0,"window_minutes":10080,"resets_at":%d},"secondary":null}}\n'
+        % (now + 4 * 86400)
+        + '{"rate_limits":{' + old + ',"secondary":{"used_percent":14.0,"window_minutes":10080,"resets_at":%d}}}\n'
+        % (now + 2 * 86400)
+        + '{"rate_limits":{"primary":{"used_percent":86.0,"window_minutes":300,"resets_at":%d},"secondary":null}}\n'
+        % (now + 7200)
+    )
+    monkeypatch.setattr(providers, "HOME", str(tmp_path))
+    monkeypatch.setattr(providers, "CODEX_ROLLOUTS", {})
+    agent = {"agent": "codex", "agent_session": {"value": "abc123"}}
+    assert providers.agent_quotas(agent, now) == ["5h 86% (reset 2h00)", "hebdo 14% (reset 2j00h)"]
+    assert providers.agent_quotas({"agent": "claude", "agent_session": {"value": "abc123"}}, now) == []
+    assert providers.agent_quotas({"agent": "codex", "agent_session": {"value": "missing"}}, now) == []
+    assert providers.agent_quotas(agent, now + 3 * 86400) == []  # both windows reset
+
+
+def test_llms_config_adds_a_jsonl_agent_and_reloads_on_change(tmp_path, monkeypatch):
+    sessions = tmp_path / ".mistral" / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "run-m1.jsonl").write_text('{"model": "mistral-large"}\n')
+    monkeypatch.setattr(providers, "HOME", str(tmp_path))
+    config = tmp_path / "llms.toml"
+    config.write_text('[llm.mistral]\nkind = "jsonl"\nroot = "~/.mistral"\n')
+    monkeypatch.setattr(providers, "USER_CONFIG", str(config))
+    monkeypatch.setattr(providers, "REGISTRY", providers.Registry())
+    agent = {"agent": "mistral", "agent_session": {"value": "m1"}}
+    providers.REGISTRY.reload_if_changed()
+    assert providers.REGISTRY.info(agent) == ("mistral-large", "mistral")
+    config.write_text('[llm.mistral]\nkind = "jsonl"\nroot = "~/.mistral"\naccount = "perso"\n')
+    os.utime(config, (2_000_000_000, 2_000_000_000))
+    providers.REGISTRY.reload_if_changed()
+    assert providers.REGISTRY.info(agent) == ("mistral-large", "perso")
+
+
+def test_llms_config_error_keeps_the_last_good_one(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "llms.toml"
+    config.write_text('[llm.codex]\nkind = "codex"\n')
+    monkeypatch.setattr(providers, "USER_CONFIG", str(config))
+    monkeypatch.setattr(providers, "REGISTRY", providers.Registry())
+    providers.REGISTRY.reload_if_changed()
+    config.write_text('[llm.x]\nkind = "nope"\n')
+    os.utime(config, (2_000_000_001, 2_000_000_001))
+    providers.REGISTRY.reload_if_changed()
+    assert providers.REGISTRY.get({"agent": "codex"}) is not None
+    assert "unknown kind" in capsys.readouterr().err
+
+
+def test_tick_keeps_publishing_other_spaces_when_one_vanishes(monkeypatch):
+    published = []
+    agents = [{"pane_id": "p1", "workspace_id": "w1", "agent_status": "working", "agent": "x"},
+              {"pane_id": "p2", "workspace_id": "w2", "agent_status": "working", "agent": "x"}]
+    workspaces = [{"workspace_id": "w1", "label": "a"}, {"workspace_id": "w2", "label": "b"}]
+    replies = {("agent", "list"): {"result": {"agents": agents}},
+               ("workspace", "list"): {"result": {"workspaces": workspaces}}}
+    monkeypatch.setattr(monitor, "herdr", lambda *args: replies.get(args[:2], {}))
+    monkeypatch.setattr(monitor, "agent_info", lambda agent: ("opus-5.5", "pro"))
+    monkeypatch.setattr(monitor, "publish", lambda pane, tokens: None)
+
+    def publish_space(ws, tokens):
+        if ws == "w1":
+            raise RuntimeError("workspace w1 not found")  # closed between the list and the publish
+        published.append(ws)
+
+    monkeypatch.setattr(monitor, "publish_space", publish_space)
+    monitor.tick({"_refreshed": 10 ** 12}, monitor.new_state())
+    assert "w2" in published

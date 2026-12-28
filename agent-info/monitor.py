@@ -20,6 +20,7 @@ Commands: ensure (start in the background if needed), daemon, stop,
 tabs (one pass of the "‼" mark on tabs waiting on you).
 """
 
+import collections
 import fcntl
 import glob
 import json
@@ -35,20 +36,25 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import events  # noqa: E402
+import providers  # noqa: E402
 import services  # noqa: E402
 import subagents  # noqa: E402
 import tidy
+from providers import (  # noqa: E402,F401  (re-exported for the tests)
+    CODEX_ROLLOUTS, CODEX_TAIL, CODEX_WINDOWS, TAIL_BYTES, TRANSCRIPTS, claude_dirs, claude_info,
+    claude_transcript, codex_info, last_match, opencode_info, reset_label, short_model, window_label,
+)
 
 PLUGIN_ID = "chrysa.agent-info"
 SOURCE = f"plugin:{PLUGIN_ID}"
 POLL_S = 8
 TTL_MS = POLL_S * 20 * 1000
 REFRESH_S = TTL_MS / 1000 / 3  # republish unchanged tokens before herdr expires them
-TAIL_BYTES = 256 * 1024
-SUB_ROWS = 13  # herdr's 16 rows per agent: its line, its last tool call, 13 subtasks, "+N"
+SUB_ROWS = 12  # herdr's 16 rows per agent: its line, its last tool call, 12 subtasks, "+N", the separator
 SUB_TOKENS = (*(f"sub{i}" for i in range(1, SUB_ROWS + 1)), "sub_more")
+AGENT_SEPARATOR = "─" * 40  # closes an agent that shares its tab with other panes: one line between the panes
 TOKENS = ("account", "model", "agent_icon", "topic_perso", "topic_pro", "topic_codex", "topic_other", "topic_idle",
-          "age", "doing", *SUB_TOKENS)
+          "age", "doing", *SUB_TOKENS, "sep")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 HOME = os.path.expanduser("~")
 STATE_DIR = os.path.expanduser(f"~/.local/state/{PLUGIN_ID}")
@@ -81,53 +87,6 @@ def herdr_text(*args):
 def herdr(*args):
     out = herdr_text(*args)
     return json.loads(out) if out.strip() else {}
-
-
-def claude_dirs():
-    """Distinct Claude config dirs (~/.claude is often a symlink to one of them)."""
-    return sorted({os.path.realpath(d) for d in glob.glob(f"{HOME}/.claude*") if os.path.isdir(d)})
-
-
-def short_model(model):
-    """claude-opus-5-5 -> opus-5.5; other names unchanged (date suffix dropped)."""
-    model = re.sub(r"-\d{8}$", "", model)
-    m = re.match(r"claude-([a-z]+)-(\d+)-(\d+)", model)
-    return f"{m.group(1)}-{m.group(2)}.{m.group(3)}" if m else model.removeprefix("claude-")
-
-
-def last_match(path, pattern):
-    """Last regex group 1 in the tail of a (possibly huge) jsonl file."""
-    try:
-        with open(path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - TAIL_BYTES))
-            hits = re.findall(pattern, fh.read().decode("utf-8", "replace"))
-    except OSError:
-        return None
-    return hits[-1] if hits else None
-
-
-TRANSCRIPTS = {}  # session id -> transcript path: the daemon ticks often, globbing is not free
-
-
-def claude_transcript(session_id):
-    known = TRANSCRIPTS.get(session_id)
-    if known and os.path.exists(known):
-        return known
-    paths = [p for d in claude_dirs() for p in glob.glob(f"{d}/projects/*/{session_id}.jsonl")]
-    if paths:
-        TRANSCRIPTS[session_id] = paths[0]
-    return paths[0] if paths else None
-
-
-def claude_info(session_id):
-    path = claude_transcript(session_id)
-    if not path:
-        return None, None
-    config_dir = os.path.realpath(path).split("/projects/")[0]
-    account = os.path.basename(config_dir).removeprefix(".claude").lstrip("-.") or "default"
-    model = last_match(path, r'"model":\s*"(claude-[^"]+|[a-z][^"]*)"')
-    return (short_model(model) if model and model != "<synthetic>" else None), account
 
 
 # Agents column, line 2 (working Claude agents only): the session's last tool call,
@@ -246,15 +205,6 @@ def quota_parts(tokens):
 LIMITS_CACHE = os.path.join("herdr-usagebar", "claude-limits-latest.json")  # in each Claude config dir
 
 
-def reset_label(seconds):
-    """Time to a window's reset: "45m", "3h05", "4j14h"."""
-    minutes = max(0, int(seconds // 60))
-    if minutes < 60:
-        return f"{minutes}m"
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours}h{minutes:02d}" if hours < 24 else f"{hours // 24}j{hours % 24:02d}h"
-
-
 STATUSLINE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or f"{HOME}/.local/state", "chrysa.cockpit", "statusline")
 SNAPSHOT_FRESH_S = 30 * 60  # older: the pane's Claude is gone or stuck; fall back to usagebar
 
@@ -276,13 +226,6 @@ def statusline_snapshot(pane_id, now, folder=None):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
-
-
-def window_label(label, used, reset, now):
-    """"hebdo 72% (reset 4j14h)", None once the window has reset."""
-    if reset and reset <= now:
-        return None
-    return f"{label} {round(used)}%" + (f" (reset {reset_label(reset - now)})" if reset else "")
 
 
 def snapshot_quotas(snapshot, now):
@@ -353,7 +296,12 @@ def tabbar_line(agents, accounts, now=None):
     account, model = accounts.get(agent["pane_id"], (None, None))
     tokens = agent.get("tokens") or {}
     snapshot = statusline_snapshot(agent["pane_id"], now) or {}
-    quotas = snapshot_quotas(snapshot, now) or cached_quotas(account, now) or quota_parts(tokens)
+    quotas = (
+        snapshot_quotas(snapshot, now)
+        or providers.agent_quotas(agent, now)
+        or cached_quotas(account, now)
+        or quota_parts(tokens)
+    )
     context = snapshot_context(snapshot)
     tail = [" · ".join(quotas), context or tokens.get("context_meter")] if quotas else [context or tokens.get("context")]
     return "  ".join(CONTROL.sub("", str(p)) for p in (account, model, *tail) if p)
@@ -439,42 +387,9 @@ def notify_blocked(agents, state, labels_by_ws, names=None):
     state["notified"].intersection_update(blocked)
 
 
-def codex_info(session_id):
-    files = glob.glob(f"{HOME}/.codex/sessions/**/*{session_id}*.jsonl", recursive=True)
-    if not files:
-        return None, None
-    model = last_match(max(files, key=os.path.getmtime), r'"model":\s*"([^"]+)"')
-    return (short_model(model) if model else None), "codex"
-
-
-def opencode_info(cwd):
-    candidates = [
-        os.path.join(cwd or "", "opencode.json"),
-        os.path.join(os.environ.get("XDG_CONFIG_HOME", f"{HOME}/.config"), "opencode", "opencode.json"),
-    ]
-    for path in candidates:
-        try:
-            with open(path) as fh:
-                model = json.load(fh).get("model")
-        except (OSError, ValueError):
-            continue
-        if model:
-            provider, _, name = model.partition("/")
-            return (name or provider), (provider if name else "opencode")
-    return None, "opencode"
-
-
 def agent_info(agent):
-    """(model, account) for any supported agent."""
-    kind = agent.get("agent", "")
-    session = (agent.get("agent_session") or {}).get("value")
-    if kind == "claude" and session:
-        return claude_info(session)
-    if kind == "codex" and session:
-        return codex_info(session)
-    if kind in ("opencode", "open_code"):
-        return opencode_info(agent.get("cwd"))
-    return None, None
+    """(model, account) for any configured agent (llms.toml)."""
+    return providers.REGISTRY.info(agent)
 
 
 def publish(pane_id, tokens):
@@ -1033,6 +948,7 @@ def new_state():
 
 def tick(shown, state=None, now=None):
     state = new_state() if state is None else state
+    providers.REGISTRY.reload_if_changed()
     now = time.time() if now is None else now
     if time.monotonic() - shown.get("_refreshed", 0) > REFRESH_S:
         shown.clear()
@@ -1044,6 +960,7 @@ def tick(shown, state=None, now=None):
         save_marked(state["marked"])
     names = agent_names(agents, tabs)
     details = {}
+    panes_per_tab = collections.Counter(a.get("tab_id") for a in agents)
     for agent in agents:
         model, account = agent_info(agent)
         state["accounts"][agent["pane_id"]] = (account, model)
@@ -1055,7 +972,8 @@ def tick(shown, state=None, now=None):
         tokens = {"account": account, "model": model, "agent_icon": icon,
                   **topic_tokens(agent, account, name, idle=icon is None),
                   "age": age_label(now - state["since"][agent["pane_id"]][2]), "doing": agent_doing(agent),
-                  **sub_tokens(subs, full=bool(agent.get("focused")))}
+                  **sub_tokens(subs, full=bool(agent.get("focused"))),
+                  "sep": AGENT_SEPARATOR if panes_per_tab[agent.get("tab_id")] > 1 else None}
         if shown.get(agent["pane_id"]) != tokens:
             publish(agent["pane_id"], tokens)
             shown[agent["pane_id"]] = tokens
@@ -1101,7 +1019,10 @@ def tick(shown, state=None, now=None):
     }
     for key, tokens in spaces.items():
         if shown.get(key) != tokens:
-            publish_space(key[3:], tokens)
+            try:
+                publish_space(key[3:], tokens)
+            except RuntimeError:
+                continue  # space closed since the list: its tokens go with it, the others still publish
             shown[key] = tokens
     live = {a["pane_id"] for a in agents} | set(spaces)
     for gone in set(shown) - live - {"_refreshed"}:

@@ -25,9 +25,9 @@ pane_history = true                   # keep pane output across a server restart
 [ui]
 sidebar_width = 40                    # the longest folder name fits on an indented line
 sidebar_max_width = 40                # herdr caps the width at 36 by default
-agent_panel_sort = "priority"         # attention queue, the order agent_view also uses
+agent_panel_sort = "spaces"           # grouped by space: the agents of one split stay together (attention order was interleaving them)
 status_indicators = "symbols"         # distinct shapes per state, not only colors
-pane_borders = "auto"                 # a split gets one thin divider, draggable with the mouse
+pane_borders = "always"               # every pane gets a visible divider, split or not; draggable with the mouse
 pane_outer_borders = false            # (agent-panel's width); no frame around the panes and no
 pane_gaps = false                     # title on them: tmux-style splitters, the tab name carries the subject
 confirm_close = true                  # pinned
@@ -114,7 +114,7 @@ rows = [
 # Claude agent gets a dim second line with its last tool call ("Edit
 # monitor.py"), then one mauve line per subtask: subagent, /subtask fork,
 # workflow agent or background task ("⑂ ● Security review"), finished ones for
-# 30 min, unfinished ones up to 6 h; 13 max (herdr allows 16 rows) then "⑂ +N".
+# 30 min, unfinished ones up to 6 h; 12 max (herdr allows 16 rows) then "⑂ +N"; a dim line closes an agent sharing its tab with other panes.
 # No space name: the column shows the selected space by default (agent_view),
 # so the whole width goes to the title.
 # The model is in the tab bar and the panel header, not repeated here.
@@ -140,8 +140,8 @@ rows = [
   [{ token = "$sub10", fg = "#cba6f7" }],
   [{ token = "$sub11", fg = "#cba6f7" }],
   [{ token = "$sub12", fg = "#cba6f7" }],
-  [{ token = "$sub13", fg = "#cba6f7" }],
   [{ token = "$sub_more", fg = "#cba6f7", dim = true }],
+  [{ token = "$sep", fg = "#9399b2", dim = true }],
 ]
 
 # ── Keys ─────────────────────────────────────────────────────────────────────

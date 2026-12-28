@@ -1,0 +1,21 @@
+# LLM agents herdr runs, by herdr agent name. See providers.py for the kinds and
+# their options. Re-read on change: no daemon restart needed.
+
+[llm.claude]
+kind = "claude"
+
+[llm.codex]
+kind = "codex"
+
+[llm.opencode]
+kind = "opencode"
+
+[llm.open_code]
+kind = "opencode"
+
+# Another agent with JSON-lines transcripts, e.g.:
+# [llm.mistral]
+# kind = "jsonl"
+# root = "~/.mistral"
+# glob = "sessions/**/*{session}*.jsonl"
+# account = "mistral"

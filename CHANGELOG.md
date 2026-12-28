@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- agent-info: LLM agents are configured in `llms.toml` (`[llm.<name>] kind = claude|codex|opencode|jsonl`), read by `providers.py`; a changed file is reloaded by the daemon, no restart. `jsonl` adds any agent with JSON-lines transcripts.
+- agent-info: the tab bar shows the focused Codex session's rate limits (`5h`, `hebdo`, with reset), read from its rollout file; the file is located once per session.
 - agent-info: a space with a running subagent shows `working` even when its agent is done or idle (#89).
 - agent-info: a workspace outside git no longer aborts the daemon tick; `herdr worktree list` and `worktree open` failures are contained (#90).
 - agent-info: the daemon survives errors (backoff, traceback to `daemon.log`), and the tab bar refreshes every second between ticks (#85).
