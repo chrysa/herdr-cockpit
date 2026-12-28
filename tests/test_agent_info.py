@@ -645,11 +645,11 @@ def test_tab_bar_reads_the_panes_status_line_input_first(monkeypatch, tmp_path):
     monkeypatch.setattr(monitor, "STATUSLINE_DIR", str(folder))
     agents = [{"pane_id": "w31:p1XH", "focused": True, "tokens": {"context_meter": "⛁ old", "limit_7d_mid": "1% 9d"}}]
     assert monitor.tabbar_line(agents, {"w31:p1XH": ("perso", "opus-5.5")}, now=now) == \
-        "perso  opus-5.5  hebdo 83% (reset 3j19h)  ⛁ 18% (175k)"
+        "perso  opus-5.5  5h – · hebdo 83% (reset 3j19h)  ⛁ 18% (175k)"  # the 5h window already reset
     os.utime(path, (now - monitor.SNAPSHOT_FRESH_S - 1,) * 2)  # stale: back to usagebar
     monkeypatch.setattr(monitor, "cached_quotas", lambda account, now: [])
     assert monitor.tabbar_line(agents, {"w31:p1XH": ("perso", "opus-5.5")}, now=now) == \
-        "perso  opus-5.5  hebdo 1% (reset 9j)  ⛁ old"
+        "perso  opus-5.5  5h – · hebdo 1% (reset 9j)  ⛁ old"
 
 
 def test_prune_snapshots_keeps_live_panes_only(tmp_path):
@@ -754,3 +754,11 @@ def test_tick_keeps_publishing_other_spaces_when_one_vanishes(monkeypatch):
     monkeypatch.setattr(monitor, "publish_space", publish_space)
     monitor.tick({"_refreshed": 10 ** 12}, monitor.new_state())
     assert "w2" in published
+
+
+def test_tabbar_marks_a_missing_five_hour_window(monkeypatch):
+    agent = {"pane_id": "p1", "focused": True, "agent": "claude", "tokens": {}}
+    snapshot = {"rate_limits": {"seven_day": {"used_percentage": 40, "resets_at": 1_794_000_000 + 86400}}}
+    monkeypatch.setattr(monitor, "statusline_snapshot", lambda pane, now: snapshot)
+    line = monitor.tabbar_line([agent], {"p1": ("perso", "opus-5.5")}, now=1_794_000_000)
+    assert "5h –" in line and "hebdo 40%" in line

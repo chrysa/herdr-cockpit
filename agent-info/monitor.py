@@ -285,6 +285,9 @@ def cached_quotas(account, now, home=HOME):
     return parts
 
 
+NO_FIVE_HOUR = "5h –"  # shown where the plan window is not reported, instead of a silent gap
+
+
 def tabbar_line(agents, accounts, now=None):
     """account  model  plan windows (% used, time to reset)  context, for the focused
     agent; "" when none is focused. From the pane's status line input (fresh on every
@@ -302,6 +305,8 @@ def tabbar_line(agents, accounts, now=None):
         or cached_quotas(account, now)
         or quota_parts(tokens)
     )
+    if quotas and not any(q.startswith("5h") for q in quotas):
+        quotas.insert(0, NO_FIVE_HOUR)  # Claude reports only the weekly window for this account
     context = snapshot_context(snapshot)
     tail = [" · ".join(quotas), context or tokens.get("context_meter")] if quotas else [context or tokens.get("context")]
     return "  ".join(CONTROL.sub("", str(p)) for p in (account, model, *tail) if p)
@@ -1038,8 +1043,15 @@ def tick(shown, state=None, now=None):
              lambda title, body: desktop_notify(title, body) if NOTIFY else None, CLOSED)
 
 
+def code_stamp():
+    """Newest mtime of this plugin's Python files: a change means the daemon runs stale code."""
+    folder = os.path.dirname(os.path.abspath(__file__))
+    return max(os.path.getmtime(os.path.join(folder, n)) for n in os.listdir(folder) if n.endswith(".py"))
+
+
 def daemon():
     os.makedirs(STATE_DIR, exist_ok=True)
+    stamp = code_stamp()
     lock = open(LOCK, "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1052,6 +1064,9 @@ def daemon():
     saved = json.dumps(state["since"])
     stream, snapshots_at = events.EventStream(), 0.0
     while failures < 10:
+        if code_stamp() != stamp:
+            # exec keeps the pid and drops the lock fd (O_CLOEXEC): the new code takes over at once
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), "daemon"])
         try:
             if time.monotonic() - snapshots_at >= POLL_S:  # docker ps / ss: slow, not urgent
                 services.save_snapshots()
