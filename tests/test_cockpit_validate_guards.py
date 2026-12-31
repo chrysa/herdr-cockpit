@@ -55,7 +55,8 @@ def test_source_drift(tmp_path):
     assert "uncommitted" in setup.source_drift(str(tmp_path))
     git(tmp_path, "add", "x")
     git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
-    assert "origin/main" in setup.source_drift(str(tmp_path))
+    assert setup.source_drift(str(tmp_path)) is None  # committed, not pushed: applies
+    assert "origin/main" in setup.source_note(str(tmp_path))
 
 
 def test_source_drift_outside_git(tmp_path):

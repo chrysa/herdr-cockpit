@@ -601,6 +601,7 @@ def test_spaces_with_only_idle_agents_are_dimmed(monkeypatch):
     monkeypatch.setattr(monitor, "agent_info", lambda agent: (None, "perso"))
     monkeypatch.setattr(monitor, "publish", lambda pane, tokens: None)
     monkeypatch.setattr(monitor, "publish_space", lambda ws, tokens: spaces.append((ws, tokens)))
+    monkeypatch.setattr(monitor, "group_spaces", lambda ids, wanted, state: None)
     monitor.tick({"_refreshed": 10 ** 12})
     named = {ws: {k: v for k, v in t.items() if k.startswith("space_") and v} for ws, t in spaces}
     assert named == {"w1": {"space_idle_perso": "chrysa"}, "w2": {"space_icon": "✓", "space_busy_perso": "padam-av"}}
@@ -677,3 +678,32 @@ def test_header_uses_pictograms_only_when_the_panel_asks(monkeypatch):
     monkeypatch.delenv("AGENT_PANEL_ICONS")
     plain = importlib.reload(header)
     assert (plain.FOLDER, plain.BRANCH, plain.SERVER) == ("", "⑂ ", "")
+
+
+def test_root_spaces_sort_by_attention_then_name():
+    spaces = [("w1", "alpha", None), ("w2", "beta", None), ("w3", "gamma", None), ("w4", "delta", None)]
+    agents = [{"workspace_id": "w1", "agent_status": "idle"},
+              {"workspace_id": "w2", "agent_status": "done"},
+              {"workspace_id": "w3", "agent_status": "blocked"},
+              {"workspace_id": "w4", "agent_status": "working"}]
+    ranks = monitor.attention_ranks(agents)
+    order, _, _ = monitor.space_tree(spaces, {}, {}, ranks)
+    assert order == ["w3", "w4", "w2", "w1"]
+
+
+def test_background_work_ranks_as_working():
+    agents = [{"pane_id": "p", "workspace_id": "w", "agent_status": "idle"}]
+    assert monitor.attention_ranks(agents, {"p": {"subs": ["running"]}}) == {"w": monitor.ATTENTION_WORKING}
+
+
+def test_root_order_holds_between_reorders_unless_a_space_starts_or_stops_waiting():
+    state = {}
+    first = {"w1": monitor.ATTENTION_IDLE, "w2": monitor.ATTENTION_WORKING}
+    assert monitor.steady_ranks(first, state, now=0) == first
+    flipped = {"w1": monitor.ATTENTION_WORKING, "w2": monitor.ATTENTION_IDLE}
+    assert monitor.steady_ranks(flipped, state, now=10) == first  # within REORDER_S: keep
+    blocked = {"w1": monitor.ATTENTION_BLOCKED, "w2": monitor.ATTENTION_IDLE}
+    assert monitor.steady_ranks(blocked, state, now=20) == blocked  # a space starts waiting
+    busier = {"w1": monitor.ATTENTION_BLOCKED, "w2": monitor.ATTENTION_WORKING}
+    assert monitor.steady_ranks(busier, state, now=30) == blocked  # same waiting set: keep
+    assert monitor.steady_ranks(flipped, state, now=20 + monitor.REORDER_S) == flipped  # timer
