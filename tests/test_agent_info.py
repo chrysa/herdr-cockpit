@@ -475,7 +475,7 @@ def test_space_counts_group_agents_and_subagents_by_account():
                "d": {"account": "default", "subs": []}}
     tokens = monitor.space_tokens(agents, details)["w1"]
     assert {k: v for k, v in tokens.items() if k.startswith("count_")} == {
-        "count_perso": "◐1 ○1 ⑂●2✓1", "count_pro": "✓1 ⑂✗1", "count_codex": None, "count_other": "○1"}
+        "count_perso": "◐1 ○1 ⑂3", "count_pro": "✓1 ⑂1", "count_codex": None, "count_other": "○1"}
 
 
 def test_idle_spaces_count_their_idle_agents():
